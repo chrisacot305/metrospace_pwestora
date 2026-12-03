@@ -56,7 +56,8 @@ final class ContractController extends Controller
             'template'  => 'Clauses replaced with the selected template.',
             'tplsaved'  => 'These clauses were saved as a new template.',
             'discarded' => 'Draft discarded. The tenant is back on the standard contract.',
-            'notarized' => 'Contract official/notarized status updated.',
+            'notarized' => 'Official / Notarized contract uploaded. Status is now Official / Notarized and the tenant has been notified.',
+            'notarized_removed' => 'Notarized contract file removed. Status reverted to Temporary / Unofficial.',
             default     => '',
         };
 
@@ -67,12 +68,56 @@ final class ContractController extends Controller
             Csrf::check();
             $action = (string) ($_POST['action'] ?? '');
 
-            // --------------------------------- official / notarized status & upload
+            // --------------------------------- automatic notarized upload / replace / remove
+            if ($action === 'remove_notarized') {
+                $oldRelPath = trim((string) ($lease['notarized_contract_path'] ?? ''));
+                try {
+                    $this->pdo->prepare("UPDATE tenants SET is_notarized = 0, notarized_contract_path = NULL WHERE id = ?")
+                        ->execute([$tenantId]);
+                    if ($oldRelPath !== '') {
+                        $oldAbs = dirname(__DIR__, 3) . '/' . ltrim($oldRelPath, '/');
+                        if (is_file($oldAbs)) {
+                            @unlink($oldAbs);
+                        }
+                    }
+                    $propName = $lease['property_name'] ?? 'Commercial Space';
+                    $dateStr  = date('M j, Y \a\t g:i A');
+                    try {
+                        $messages = new MessageModel($this->pdo);
+                        $threadId = $messages->findOrCreateThread($lessorId, $tenantId);
+                        $msgBody  = "CONTRACT STATUS UPDATE\n\n"
+                            . "Your lessor removed the uploaded notarized contract for {$propName} on {$dateStr}. "
+                            . "The agreement is currently marked as Temporary / Unofficial until a new notarized copy is uploaded.";
+                        $messages->addFromLessor($threadId, $msgBody, 'Contract Notice');
+                        $lesseeId = (int) ($lease['lessee_id'] ?? 0);
+                        if ($lesseeId > 0) {
+                            $notify = new NotifyModel($this->pdo);
+                            $nid = $notify->logNotification(
+                                $lessorId,
+                                'tenant',
+                                'Contract Status Updated',
+                                "The lease contract for {$propName} reverted to Temporary / Unofficial on {$dateStr}."
+                            );
+                            $notify->addRecipients($nid, [$lesseeId]);
+                        }
+                    } catch (\Throwable $notifErr) {
+                        error_log('Remove notarized notification failed: ' . $notifErr->getMessage());
+                    }
+                    audit_log($this->pdo, $lessorId, 'Removed notarized contract (reverted to unofficial)', $lease['tenant_name']);
+                    $this->redirect($base . '&msg=notarized_removed');
+                } catch (\Throwable $e) {
+                    $error = 'Could not remove notarized contract. Make sure the SQL migration has been run.';
+                }
+            }
+
             if ($action === 'update_notarized') {
-                $isNotarized = ((string) ($_POST['is_notarized'] ?? '0')) === '1' ? 1 : 0;
+                $hadPrevious = !empty($lease['notarized_contract_path']);
+                $oldRelPath  = trim((string) ($lease['notarized_contract_path'] ?? ''));
                 $uploadedPath = null;
 
-                if (!empty($_FILES['notarized_file']['name']) && ($_FILES['notarized_file']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+                if (empty($_FILES['notarized_file']['name']) || ($_FILES['notarized_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                    $error = 'Please choose a PDF, JPG, or PNG file to upload the official notarized contract.';
+                } else {
                     $tmpName = $_FILES['notarized_file']['tmp_name'];
                     $ext = strtolower(pathinfo((string) $_FILES['notarized_file']['name'], PATHINFO_EXTENSION));
                     if (!in_array($ext, ['pdf', 'jpg', 'jpeg', 'png'], true)) {
@@ -92,19 +137,54 @@ final class ContractController extends Controller
                     }
                 }
 
-                if ($error === '') {
+                if ($error === '' && $uploadedPath !== null) {
                     try {
-                        if ($uploadedPath !== null) {
-                            $this->pdo->prepare("UPDATE tenants SET is_notarized = ?, notarized_contract_path = ? WHERE id = ?")
-                                ->execute([$isNotarized, $uploadedPath, $tenantId]);
-                        } else {
-                            $this->pdo->prepare("UPDATE tenants SET is_notarized = ? WHERE id = ?")
-                                ->execute([$isNotarized, $tenantId]);
+                        $this->pdo->prepare("UPDATE tenants SET is_notarized = 1, notarized_contract_path = ? WHERE id = ?")
+                            ->execute([$uploadedPath, $tenantId]);
+
+                        if ($oldRelPath !== '' && $oldRelPath !== $uploadedPath) {
+                            $oldAbs = dirname(__DIR__, 3) . '/' . ltrim($oldRelPath, '/');
+                            if (is_file($oldAbs)) {
+                                @unlink($oldAbs);
+                            }
                         }
-                        audit_log($this->pdo, $lessorId, 'Updated contract notarized status', $lease['tenant_name']);
+
+                        $propName = $lease['property_name'] ?? 'Commercial Space';
+                        $dateStr  = date('M j, Y \a\t g:i A');
+                        $verb     = $hadPrevious ? 'uploaded an updated' : 'uploaded the';
+
+                        try {
+                            $messages = new MessageModel($this->pdo);
+                            $threadId = $messages->findOrCreateThread($lessorId, $tenantId);
+                            $msgBody  = "OFFICIAL CONTRACT NOTICE\n\n"
+                                . "Your lessor has {$verb} Official / Notarized lease contract for {$propName} on {$dateStr}.\n\n"
+                                . "You can view or download the notarized copy anytime under Lease Agreement in the Pwestora app.";
+                            $messages->addFromLessor($threadId, $msgBody, 'Official Contract Notice');
+
+                            $lesseeId = (int) ($lease['lessee_id'] ?? 0);
+                            if ($lesseeId > 0) {
+                                $notify = new NotifyModel($this->pdo);
+                                $nid = $notify->logNotification(
+                                    $lessorId,
+                                    'tenant',
+                                    $hadPrevious ? 'Notarized Contract Updated' : 'Contract Official & Notarized',
+                                    "Your lessor {$verb} Official / Notarized lease contract for {$propName} on {$dateStr}."
+                                );
+                                $notify->addRecipients($nid, [$lesseeId]);
+                            }
+                        } catch (\Throwable $notifErr) {
+                            error_log('Notarized contract notification failed: ' . $notifErr->getMessage());
+                        }
+
+                        audit_log(
+                            $this->pdo,
+                            $lessorId,
+                            $hadPrevious ? 'Replaced official notarized contract' : 'Uploaded official notarized contract',
+                            $lease['tenant_name']
+                        );
                         $this->redirect($base . '&msg=notarized');
                     } catch (\Throwable $e) {
-                        $error = 'Could not update notarized status. Make sure the SQL migration has been run.';
+                        $error = 'Could not save notarized contract. Make sure the SQL migration has been run.';
                     }
                 }
             }

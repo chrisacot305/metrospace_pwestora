@@ -53,28 +53,46 @@ $money = static fn($v) => number_format((float) $v, 2, '.', '');
   </div>
 <?php endif; ?>
 
+<?php $hasNotarizedFile = !empty($lease['notarized_contract_path']); ?>
 <div class="card" style="margin-bottom:16px; padding:14px 16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <div style="display:flex; align-items:center; gap:8px;">
+      <strong style="font-size:13px; color:var(--ink-900);">Notarized Contract Status:</strong>
+      <?php if ($hasNotarizedFile): ?>
+        <span class="badge" style="background:var(--success-soft); color:var(--success); font-weight:700;">Official / Notarized</span>
+      <?php else: ?>
+        <span class="badge" style="background:var(--warning-soft); color:#9a6412; font-weight:700;">Temporary / Unofficial</span>
+      <?php endif; ?>
+    </div>
+    <?php if ($hasNotarizedFile): ?>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <a href="/<?= htmlspecialchars(ltrim((string) $lease['notarized_contract_path'], '/')) ?>" target="_blank" style="font-size:12.5px; color:var(--primary); font-weight:700; text-decoration:none;">
+          View Current File ↗
+        </a>
+        <form method="POST" action="<?= htmlspecialchars($base) ?>" style="display:inline; margin:0;"
+              onsubmit="return confirm('Remove the notarized contract file? This will revert the status to Temporary / Unofficial.');">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="remove_notarized">
+          <button type="submit" style="background:none; border:none; color:var(--error); font-size:12px; font-weight:700; cursor:pointer; padding:0;">Remove</button>
+        </form>
+      </div>
+    <?php endif; ?>
+  </div>
   <form method="POST" action="<?= htmlspecialchars($base) ?>" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
     <?= csrf_field() ?>
     <input type="hidden" name="action" value="update_notarized">
-    <div style="min-width:190px; flex:1;">
-      <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px; color:var(--ink-900);">Contract Status</label>
-      <select name="is_notarized" style="width:100%; padding:8px 10px; border:1px solid var(--border); border-radius:6px; font:inherit; font-size:13px;">
-        <option value="0" <?= empty($lease['is_notarized']) ? 'selected' : '' ?>>Temporary / Unofficial</option>
-        <option value="1" <?= !empty($lease['is_notarized']) ? 'selected' : '' ?>>Official / Notarized</option>
-      </select>
-    </div>
     <div style="min-width:220px; flex:1.5;">
-      <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px; color:var(--ink-900);">
-        Upload Notarized Contract (PDF / Image)
-        <?php if (!empty($lease['notarized_contract_path'])): ?>
-          · <a href="/<?= htmlspecialchars(ltrim((string) $lease['notarized_contract_path'], '/')) ?>" target="_blank" style="color:var(--primary); font-weight:700;">View Current File</a>
-        <?php endif; ?>
+      <label style="display:block; font-size:11.5px; color:var(--ink-500); margin-bottom:4px;">
+        <?= $hasNotarizedFile
+            ? 'Upload a new file (PDF / JPG / PNG) to automatically replace the current notarized contract:'
+            : 'Upload the signed notarized contract (PDF / JPG / PNG) to automatically mark this lease Official / Notarized:' ?>
       </label>
-      <input type="file" name="notarized_file" accept=".pdf,.jpg,.jpeg,.png" style="width:100%; font-size:12.5px;">
+      <input type="file" name="notarized_file" accept=".pdf,.jpg,.jpeg,.png" required style="width:100%; font-size:12.5px;">
     </div>
     <div>
-      <button class="btn btn-primary" type="submit" style="padding:9px 16px;">Save Notarized Status</button>
+      <button class="btn btn-primary" type="submit" style="padding:9px 16px;">
+        <?= $hasNotarizedFile ? 'Replace Notarized Contract' : 'Upload Notarized Contract' ?>
+      </button>
     </div>
   </form>
 </div>

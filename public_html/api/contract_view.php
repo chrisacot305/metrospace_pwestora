@@ -109,7 +109,7 @@ json_ok([
         'rent_legal_basis'   => ContractService::RENT_REFERENCE,
         'legal_references'   => ContractService::legalReferences(),
         'fingerprint'        => ContractService::documentFingerprint((int) $lease['id'], $c),
-        'is_notarized'       => !empty($lease['is_notarized']),
+        'is_notarized'       => !empty($lease['notarized_contract_path']) || !empty($lease['is_notarized']),
         'notarized_contract_url' => !empty($lease['notarized_contract_path'])
             ? \Api\Support\AppConfig::publicUrl((string) $lease['notarized_contract_path'])
             : null,

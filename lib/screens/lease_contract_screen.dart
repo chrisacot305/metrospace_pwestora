@@ -1982,80 +1982,107 @@ class _LeaseContractScreenState extends State<LeaseContractScreen>
               ],
             ),
           ),
-          if (_contract?['is_notarized'] == true ||
-              (_contract?['notarized_contract_url']?.toString().isNotEmpty ?? false)) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: isDark ? AppColors.navyCard : Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: _contract?['is_notarized'] == true
-                      ? AppColors.success.withValues(alpha: 0.45)
-                      : (isDark ? AppColors.navyBorder : AppColors.border),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+          Builder(
+            builder: (_) {
+              final notarizedUrl =
+                  (_contract?['notarized_contract_url']?.toString() ?? '').trim();
+              final isNotarized =
+                  _contract?['is_notarized'] == true || notarizedUrl.isNotEmpty;
+              return Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.navyCard : Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isNotarized
+                          ? AppColors.success.withValues(alpha: 0.45)
+                          : AppColors.warning.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        _contract?['is_notarized'] == true
-                            ? Icons.verified_rounded
-                            : Icons.description_outlined,
-                        size: 18,
-                        color: _contract?['is_notarized'] == true
-                            ? AppColors.success
-                            : AppColors.electricBlue,
+                      Row(
+                        children: [
+                          Icon(
+                            isNotarized
+                                ? Icons.verified_rounded
+                                : Icons.pending_actions_outlined,
+                            size: 18,
+                            color: isNotarized
+                                ? AppColors.success
+                                : AppColors.warning,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isNotarized
+                                  ? 'Official / Notarized Lease Agreement'
+                                  : 'Temporary / Unofficial Agreement',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: isDark ? Colors.white : AppColors.ink900,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _contract?['is_notarized'] == true
-                              ? 'Official / Notarized Lease Agreement'
-                              : 'Temporary / Unofficial Agreement',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                            color: isDark ? Colors.white : AppColors.ink900,
+                      const SizedBox(height: 4),
+                      Text(
+                        isNotarized
+                            ? 'Your lessor has uploaded the signed, notarized copy of this lease agreement.'
+                            : 'This is a temporary digital agreement. Your lessor will upload the official notarized copy once signed in person.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isDark ? AppColors.ink300 : AppColors.ink500,
+                          height: 1.35,
+                        ),
+                      ),
+                      if (notarizedUrl.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final uri = Uri.tryParse(notarizedUrl);
+                              if (uri != null) {
+                                await launchUrl(
+                                  uri,
+                                  mode: LaunchMode.externalApplication,
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                            label: const Text(
+                              'View / Download Notarized Contract',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.electricBlue,
+                              side: BorderSide(
+                                color: AppColors.electricBlue.withValues(alpha: 0.5),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
-                  if ((_contract?['notarized_contract_url']?.toString() ?? '').isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final url = _contract!['notarized_contract_url'].toString();
-                          final uri = Uri.tryParse(url);
-                          if (uri != null) {
-                            await launchUrl(uri, mode: LaunchMode.externalApplication);
-                          }
-                        },
-                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                        label: const Text(
-                          'View / Download Notarized Contract',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.electricBlue,
-                          side: BorderSide(color: AppColors.electricBlue.withValues(alpha: 0.5)),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
+                ),
+              );
+            },
+          ),
           if (_isAccepted && LeaseCancellationHelper.isEligible(_contract)) ...[
             const SizedBox(height: 12),
             Container(

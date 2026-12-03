@@ -484,6 +484,52 @@ class ApiService {
 
   // ---------------- Profile Document Library ----------------
 
+  static Future<Map<String, dynamic>> batchUpdateProfileDocuments({
+    int? tenantId,
+    required List<String> changedTypes,
+    required Map<String, List<String>> keptPaths,
+    required Map<String, List<Map<String, dynamic>>> newFiles,
+  }) async {
+    final token = await getToken();
+    final uri = Uri.parse('$baseUrl/profile_documents.php');
+    final request = http.MultipartRequest('POST', uri);
+    if (token != null) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.fields['action'] = 'batch_update';
+    request.fields['changed_types'] = jsonEncode(changedTypes);
+    request.fields['kept_paths'] = jsonEncode(keptPaths);
+    if (tenantId != null && tenantId > 0) {
+      request.fields['tenant_id'] = tenantId.toString();
+    }
+
+    for (final entry in newFiles.entries) {
+      final docKey = entry.key;
+      final list = entry.value;
+      if (list.isEmpty) continue;
+      final fieldName = list.length > 1 ? '$docKey[]' : docKey;
+      for (int i = 0; i < list.length; i++) {
+        final bytes = list[i]['bytes'] as List<int>?;
+        final filename = list[i]['filename'] as String? ?? '${docKey}_${i + 1}.jpg';
+        if (bytes != null && bytes.isNotEmpty) {
+          request.files.add(
+            http.MultipartFile.fromBytes(fieldName, bytes, filename: filename),
+          );
+        }
+      }
+    }
+
+    try {
+      final streamedRes = await request.send().timeout(const Duration(seconds: 90));
+      final res = await http.Response.fromStream(streamedRes);
+      return _handleResponse(res);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw wrapError(e);
+    }
+  }
+
   static Future<Map<String, dynamic>> fetchProfileDocuments({int? tenantId}) async {
     final query = (tenantId != null && tenantId > 0) ? '?tenant_id=$tenantId' : '';
     return await _getJson('profile_documents.php$query', auth: true);

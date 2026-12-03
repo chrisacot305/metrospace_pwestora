@@ -21,17 +21,17 @@ use Api\Support\AppConfig;
 use App\Models\NotifyModel;
 
 const PROFILE_DOC_ALLOWED_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
-const PROFILE_DOC_MAX_MB      = 10;
+const PROFILE_DOC_MAX_MB = 10;
 const PROFILE_DOC_MAX_PER_KEY = 10;
 
 const PROFILE_DOC_LABELS = [
-    'valid_id'        => 'Valid Government ID',
-    'sec_dti'         => 'DTI / SEC Registration',
+    'valid_id' => 'Valid Government ID',
+    'sec_dti' => 'DTI / SEC Registration',
     'business_permit' => "Mayor's / Business Permit",
-    'bir_cert'        => 'BIR Registration (Form 2303)',
+    'bir_cert' => 'BIR Registration (Form 2303)',
 ];
 
-$lessee   = require_lessee_auth($pdo);
+$lessee = require_lessee_auth($pdo);
 $lesseeId = (int) $lessee['id'];
 
 // Ensure document columns exist on `users`
@@ -43,9 +43,11 @@ foreach (ApplicationRepository::DOCUMENT_COLUMNS as $col) {
 }
 
 $parsePaths = static function ($raw): array {
-    if (empty($raw)) return [];
+    if (empty($raw))
+        return [];
     $str = trim((string) $raw);
-    if ($str === '') return [];
+    if ($str === '')
+        return [];
     if ($str[0] === '[') {
         $decoded = json_decode($str, true);
         if (is_array($decoded)) {
@@ -57,8 +59,10 @@ $parsePaths = static function ($raw): array {
 
 $encodePaths = static function (array $list): ?string {
     $clean = array_values(array_unique(array_filter(array_map('strval', $list))));
-    if (empty($clean)) return null;
-    if (count($clean) === 1) return $clean[0];
+    if (empty($clean))
+        return null;
+    if (count($clean) === 1)
+        return $clean[0];
     return json_encode($clean, JSON_UNESCAPED_SLASHES);
 };
 
@@ -90,7 +94,8 @@ $hasActiveOrPending = static function (PDO $pdo, int $lesseeId, ?array $scopedTe
         "SELECT COUNT(*) FROM applications WHERE lessee_id = ? AND LOWER(COALESCE(status, '')) = 'pending'"
     );
     $q1->execute([$lesseeId]);
-    if ((int) $q1->fetchColumn() > 0) return true;
+    if ((int) $q1->fetchColumn() > 0)
+        return true;
 
     $q2 = $pdo->prepare(
         "SELECT COUNT(*) FROM tenants WHERE lessee_id = ? AND LOWER(COALESCE(status, '')) NOT IN ('lease_ended', 'cancelled', 'terminated')"
@@ -153,8 +158,8 @@ $formatResponseDocs = static function (array $rawDocs): array {
         $items = [];
         foreach ($paths as $p) {
             $items[] = [
-                'path'     => $p,
-                'url'      => AppConfig::publicUrl($p),
+                'path' => $p,
+                'url' => AppConfig::publicUrl($p),
                 'filename' => basename($p),
             ];
         }
@@ -163,29 +168,21 @@ $formatResponseDocs = static function (array $rawDocs): array {
     return $out;
 };
 
-$syncAndNotify = static function (
-    PDO $pdo,
-    array $lessee,
-    ?array $scopedTenant,
-    string $docKey,
-    ?string $encodedValue,
-    int $fileCount,
-    string $verb
-): void {
-    $lesseeId   = (int) $lessee['id'];
-    $col        = ApplicationRepository::DOCUMENT_COLUMNS[$docKey];
-    $label      = PROFILE_DOC_LABELS[$docKey] ?? $docKey;
-    $name       = trim((string) ($lessee['full_name'] ?? 'Tenant'));
-    $dateStr    = date('M j, Y \a\t g:i A');
-    $fileWord   = $fileCount === 1 ? 'file' : 'files';
+$syncAndNotify = static function (PDO $pdo, array $lessee, ?array $scopedTenant, string $docKey, ?string $encodedValue, int $fileCount, string $verb): void {
+    $lesseeId = (int) $lessee['id'];
+    $col = ApplicationRepository::DOCUMENT_COLUMNS[$docKey];
+    $label = PROFILE_DOC_LABELS[$docKey] ?? $docKey;
+    $name = trim((string) ($lessee['full_name'] ?? 'Tenant'));
+    $dateStr = date('M j, Y \a\t g:i A');
+    $fileWord = $fileCount === 1 ? 'file' : 'files';
     $chatNotice = "DOCUMENT UPDATE NOTICE\n\n"
         . "{$name} has updated their {$label} ({$fileCount} {$fileWord} on file) on {$dateStr}.\n\n"
         . "The latest document is now available for review in the Tenant Details panel.";
-    $notifBody  = "{$name} updated their {$label} on {$dateStr} ({$fileCount} {$fileWord}).";
+    $notifBody = "{$name} updated their {$label} on {$dateStr} ({$fileCount} {$fileWord}).";
 
     if ($scopedTenant !== null) {
-        $tid   = (int) $scopedTenant['id'];
-        $lid   = (int) ($scopedTenant['lessor_id'] ?? 0);
+        $tid = (int) $scopedTenant['id'];
+        $lid = (int) ($scopedTenant['lessor_id'] ?? 0);
         $appId = (int) ($scopedTenant['application_id'] ?? 0);
 
         // Update this specific business's application row
@@ -255,24 +252,225 @@ $syncAndNotify = static function (
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     $docs = $loadDocs($pdo, $lesseeId, $scopedTenant);
     json_ok([
-        'tenant_id'             => $tenantId > 0 ? $tenantId : null,
+        'tenant_id' => $tenantId > 0 ? $tenantId : null,
         'has_active_or_pending' => $hasActiveOrPending($pdo, $lesseeId, $scopedTenant),
-        'documents'             => $formatResponseDocs($docs),
+        'documents' => $formatResponseDocs($docs),
     ]);
 }
 
 Request::requireMethod('POST');
 
-$action  = strtolower(trim((string) Request::input('action', 'upload')));
+$action = strtolower(trim((string) Request::input('action', 'upload')));
+$docs = $loadDocs($pdo, $lesseeId, $scopedTenant);
+$locked = $hasActiveOrPending($pdo, $lesseeId, $scopedTenant);
+
+$scopedAppId = (int) ($scopedTenant['application_id'] ?? 0);
+$uploadAbsDir = $scopedAppId > 0
+    ? UPLOAD_DIR . "/applications/{$scopedAppId}"
+    : UPLOAD_DIR . "/users/{$lesseeId}";
+$uploadRelDir = $scopedAppId > 0
+    ? "uploads/applications/{$scopedAppId}"
+    : "uploads/users/{$lesseeId}";
+
+// ------------------------------------------------------------------ batch_update
+// Saves multiple document category additions/removals in ONE request and sends
+// ONE consolidated formal chat message + ONE lessor notification.
+if ($action === 'batch_update') {
+    $rawChanged = Request::input('changed_types', '[]');
+    $changedTypes = is_string($rawChanged) ? json_decode($rawChanged, true) : $rawChanged;
+    if (!is_array($changedTypes)) {
+        $changedTypes = [];
+    }
+    $changedTypes = array_values(array_unique(array_filter(
+        array_map('strval', $changedTypes),
+        static fn($k) => isset(ApplicationRepository::DOCUMENT_COLUMNS[$k])
+    )));
+
+    $rawKept = Request::input('kept_paths', '{}');
+    $keptMap = is_string($rawKept) ? json_decode($rawKept, true) : $rawKept;
+    if (!is_array($keptMap)) {
+        $keptMap = [];
+    }
+
+    if (empty($changedTypes)) {
+        json_error('No document changes were submitted.', 422);
+    }
+
+    $uploader = new FileUploadService();
+    $updatedByField = [];
+    $encodedByField = [];
+
+    foreach ($changedTypes as $docKey) {
+        // Keep only paths that actually belonged to this document before (prevents arbitrary path injection)
+        $allowedExisting = array_flip($docs[$docKey] ?? []);
+        $keptForKey = [];
+        if (isset($keptMap[$docKey]) && is_array($keptMap[$docKey])) {
+            foreach ($keptMap[$docKey] as $kp) {
+                $kpStr = trim((string) $kp);
+                if ($kpStr !== '' && isset($allowedExisting[$kpStr])) {
+                    $keptForKey[] = $kpStr;
+                }
+            }
+        }
+
+        // Collect newly uploaded files for this docKey (supports single or multi-file array)
+        $incomingForKey = [];
+        $rawUpload = $_FILES[$docKey] ?? null;
+        if (!empty($rawUpload)) {
+            if (is_array($rawUpload['name'] ?? null)) {
+                $n = count($rawUpload['name']);
+                for ($i = 0; $i < $n; $i++) {
+                    if (($rawUpload['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+                        $incomingForKey[] = [
+                            'name' => $rawUpload['name'][$i] ?? '',
+                            'type' => $rawUpload['type'][$i] ?? '',
+                            'tmp_name' => $rawUpload['tmp_name'][$i] ?? '',
+                            'error' => $rawUpload['error'][$i] ?? UPLOAD_ERR_NO_FILE,
+                            'size' => $rawUpload['size'][$i] ?? 0,
+                        ];
+                    }
+                }
+            } elseif (($rawUpload['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+                $incomingForKey[] = $rawUpload;
+            }
+        }
+
+        $remaining = max(0, PROFILE_DOC_MAX_PER_KEY - count($keptForKey));
+        $savedNew = [];
+        foreach (array_slice($incomingForKey, 0, $remaining) as $idx => $file) {
+            try {
+                $path = $uploader->save(
+                    $file,
+                    $uploadAbsDir,
+                    $uploadRelDir,
+                    "{$docKey}_" . (count($keptForKey) + $idx + 1),
+                    PROFILE_DOC_ALLOWED_EXT,
+                    PROFILE_DOC_MAX_MB
+                );
+                if ($path !== null) {
+                    $savedNew[] = $path;
+                }
+            } catch (RuntimeException $e) {
+                error_log("Batch profile doc upload error ({$docKey}): " . $e->getMessage());
+            }
+        }
+
+        $finalList = array_values(array_unique(array_merge($keptForKey, $savedNew)));
+        if ($locked && empty($finalList)) {
+            $lbl = PROFILE_DOC_LABELS[$docKey] ?? $docKey;
+            json_error("At least 1 image is required for {$lbl} while you have an active lease or pending application.", 422);
+        }
+
+        $updatedByField[$docKey] = $finalList;
+        $encodedByField[$docKey] = $encodePaths($finalList);
+        $docs[$docKey] = $finalList;
+    }
+
+    // Build single UPDATE query for all changed columns
+    $sets = [];
+    $params = [];
+    foreach ($encodedByField as $docKey => $encVal) {
+        $col = ApplicationRepository::DOCUMENT_COLUMNS[$docKey];
+        $sets[] = "`$col` = ?";
+        $params[] = $encVal;
+    }
+
+    $name = trim((string) ($lessee['full_name'] ?? 'Tenant'));
+    $dateStr = date('M j, Y \a\t g:i A');
+    $bulletLines = [];
+    $shortLabels = [];
+    foreach ($updatedByField as $docKey => $finalList) {
+        $lbl = PROFILE_DOC_LABELS[$docKey] ?? $docKey;
+        $cnt = count($finalList);
+        $fw = $cnt === 1 ? 'file' : 'files';
+        $bulletLines[] = "• {$lbl} ({$cnt} {$fw})";
+        $shortLabels[] = $lbl;
+    }
+
+    $chatNotice = "DOCUMENT UPDATE NOTICE\n\n"
+        . "{$name} has updated the following verification " . (count($bulletLines) === 1 ? 'document' : 'documents') . " on {$dateStr}:\n"
+        . implode("\n", $bulletLines) . "\n\n"
+        . "The latest documents are now available for review in the Tenant Details panel.";
+    $notifBody = "{$name} updated " . implode(', ', $shortLabels) . " on {$dateStr}.";
+
+    if ($scopedTenant !== null) {
+        $tid = (int) $scopedTenant['id'];
+        $lid = (int) ($scopedTenant['lessor_id'] ?? 0);
+        $appId = (int) ($scopedTenant['application_id'] ?? 0);
+
+        if ($appId > 0) {
+            try {
+                $pdo->prepare('UPDATE applications SET ' . implode(', ', $sets) . ' WHERE id = ?')
+                    ->execute([...$params, $appId]);
+            } catch (\Throwable $e) {
+                error_log('Batch scoped app doc update failed: ' . $e->getMessage());
+            }
+        } else {
+            $pdo->prepare('UPDATE users SET ' . implode(', ', $sets) . ' WHERE id = ?')
+                ->execute([...$params, $lesseeId]);
+        }
+
+        if ($lid > 0) {
+            try {
+                $msgRepo = new MessageRepository($pdo);
+                $threadId = $msgRepo->findOrCreateThread($lid, $tid);
+                $msgRepo->add($threadId, 'tenant', $chatNotice);
+            } catch (\Throwable $e) {
+                error_log('Batch scoped chat notice failed: ' . $e->getMessage());
+            }
+            try {
+                $notify = new NotifyModel($pdo);
+                $nid = $notify->logNotification($lesseeId, 'lessor', 'Verification Documents Updated', $notifBody);
+                $notify->addRecipients($nid, [$lid]);
+            } catch (\Throwable $e) {
+                error_log('Batch scoped notify failed: ' . $e->getMessage());
+            }
+        }
+
+        audit_log($pdo, $lesseeId, 'Tenant updated verification documents: ' . implode(', ', $shortLabels), "tenant_id {$tid}");
+    } else {
+        $pdo->prepare('UPDATE users SET ' . implode(', ', $sets) . ' WHERE id = ?')
+            ->execute([...$params, $lesseeId]);
+        try {
+            $pdo->prepare('UPDATE applications SET ' . implode(', ', $sets) . " WHERE lessee_id = ? AND LOWER(COALESCE(status, '')) = 'pending'")
+                ->execute([...$params, $lesseeId]);
+        } catch (\Throwable $e) {
+            error_log('Batch sync to pending applications failed: ' . $e->getMessage());
+        }
+
+        try {
+            $aStmt = $pdo->prepare(
+                "SELECT DISTINCT lessor_id FROM applications WHERE lessee_id = ? AND LOWER(COALESCE(status, '')) = 'pending'"
+            );
+            $aStmt->execute([$lesseeId]);
+            $pendingLessors = array_values(array_filter(array_map('intval', $aStmt->fetchAll(PDO::FETCH_COLUMN))));
+            if (!empty($pendingLessors)) {
+                $notify = new NotifyModel($pdo);
+                $nid = $notify->logNotification($lesseeId, 'lessor', 'Verification Documents Updated', $notifBody);
+                $notify->addRecipients($nid, $pendingLessors);
+            }
+        } catch (\Throwable $e) {
+            error_log('Batch pending notify failed: ' . $e->getMessage());
+        }
+
+        audit_log($pdo, $lesseeId, 'Profile documents updated: ' . implode(', ', $shortLabels), "lessee_id {$lesseeId}");
+    }
+
+    json_ok([
+        'tenant_id' => $tenantId > 0 ? $tenantId : null,
+        'has_active_or_pending' => $locked,
+        'updated_types' => $changedTypes,
+        'documents' => $formatResponseDocs($docs),
+    ]);
+}
+
 $docType = trim((string) Request::input('doc_type', ''));
 
 if (!isset(ApplicationRepository::DOCUMENT_COLUMNS[$docType])) {
     json_error('Invalid doc_type. Expected one of: valid_id, sec_dti, business_permit, bir_cert.', 422);
 }
 
-$docs        = $loadDocs($pdo, $lesseeId, $scopedTenant);
 $currentList = $docs[$docType] ?? [];
-$locked      = $hasActiveOrPending($pdo, $lesseeId, $scopedTenant);
 
 if ($action === 'delete') {
     $targetPath = trim((string) Request::input('path', ''));
@@ -286,9 +484,9 @@ if ($action === 'delete') {
     $syncAndNotify($pdo, $lessee, $scopedTenant, $docType, $encodePaths($updated), count($updated), 'updated');
     $docs[$docType] = $updated;
     json_ok([
-        'tenant_id'             => $tenantId > 0 ? $tenantId : null,
+        'tenant_id' => $tenantId > 0 ? $tenantId : null,
         'has_active_or_pending' => $locked,
-        'documents'             => $formatResponseDocs($docs),
+        'documents' => $formatResponseDocs($docs),
     ]);
 }
 
@@ -301,11 +499,11 @@ if (!empty($rawUpload)) {
         for ($i = 0; $i < $n; $i++) {
             if (($rawUpload['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
                 $incoming[] = [
-                    'name'     => $rawUpload['name'][$i] ?? '',
-                    'type'     => $rawUpload['type'][$i] ?? '',
+                    'name' => $rawUpload['name'][$i] ?? '',
+                    'type' => $rawUpload['type'][$i] ?? '',
                     'tmp_name' => $rawUpload['tmp_name'][$i] ?? '',
-                    'error'    => $rawUpload['error'][$i] ?? UPLOAD_ERR_NO_FILE,
-                    'size'     => $rawUpload['size'][$i] ?? 0,
+                    'error' => $rawUpload['error'][$i] ?? UPLOAD_ERR_NO_FILE,
+                    'size' => $rawUpload['size'][$i] ?? 0,
                 ];
             }
         }
@@ -317,14 +515,6 @@ if (!empty($rawUpload)) {
 if (empty($incoming)) {
     json_error('Please attach at least one valid image or PDF file.', 422);
 }
-
-$scopedAppId = (int) ($scopedTenant['application_id'] ?? 0);
-$uploadAbsDir = $scopedAppId > 0
-    ? UPLOAD_DIR . "/applications/{$scopedAppId}"
-    : UPLOAD_DIR . "/users/{$lesseeId}";
-$uploadRelDir = $scopedAppId > 0
-    ? "uploads/applications/{$scopedAppId}"
-    : "uploads/users/{$lesseeId}";
 
 $uploader = new FileUploadService();
 $savedNew = [];
@@ -359,9 +549,9 @@ if ($action === 'replace') {
         $syncAndNotify($pdo, $lessee, $scopedTenant, $docType, $encodePaths($updated), count($updated), 'updated');
         $docs[$docType] = $updated;
         json_ok([
-            'tenant_id'             => $tenantId > 0 ? $tenantId : null,
+            'tenant_id' => $tenantId > 0 ? $tenantId : null,
             'has_active_or_pending' => $locked,
-            'documents'             => $formatResponseDocs($docs),
+            'documents' => $formatResponseDocs($docs),
         ]);
     } catch (RuntimeException $e) {
         json_error($e->getMessage(), 422);
@@ -401,7 +591,7 @@ $syncAndNotify($pdo, $lessee, $scopedTenant, $docType, $encodePaths($updated), c
 $docs[$docType] = $updated;
 
 json_ok([
-    'tenant_id'             => $tenantId > 0 ? $tenantId : null,
+    'tenant_id' => $tenantId > 0 ? $tenantId : null,
     'has_active_or_pending' => $locked,
-    'documents'             => $formatResponseDocs($docs),
+    'documents' => $formatResponseDocs($docs),
 ]);
