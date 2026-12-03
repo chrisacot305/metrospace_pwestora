@@ -190,9 +190,47 @@ final class TenantsController extends Controller
 
         $viewTermsId = isset($_GET['view_terms']) ? (int) $_GET['view_terms'] : null;
         $viewingTenant = null;
+        $viewingTenantDocs = [];
         if ($viewTermsId) {
             foreach ($tenants as $t) {
                 if ((int) $t['id'] === $viewTermsId) { $viewingTenant = $t; break; }
+            }
+            if ($viewingTenant) {
+                $parseDocList = static function ($raw): array {
+                    if (empty($raw)) return [];
+                    $str = trim((string) $raw);
+                    if ($str === '') return [];
+                    if ($str[0] === '[') {
+                        $decoded = json_decode($str, true);
+                        if (is_array($decoded)) {
+                            return array_values(array_filter(array_map('strval', $decoded)));
+                        }
+                    }
+                    return [$str];
+                };
+                $uRow = [];
+                $aRow = [];
+                $vLesseeId = (int) ($viewingTenant['lessee_id'] ?? 0);
+                $vAppId    = (int) ($viewingTenant['application_id'] ?? 0);
+                if ($vLesseeId > 0) {
+                    try {
+                        $st = $this->pdo->prepare("SELECT valid_id_path, sec_dti_path, business_permit_path, bir_cert_path FROM users WHERE id = ?");
+                        $st->execute([$vLesseeId]);
+                        $uRow = $st->fetch(\PDO::FETCH_ASSOC) ?: [];
+                    } catch (\Throwable $e) {}
+                }
+                if ($vAppId > 0) {
+                    try {
+                        $st = $this->pdo->prepare("SELECT valid_id_path, sec_dti_path, business_permit_path, bir_cert_path FROM applications WHERE id = ?");
+                        $st->execute([$vAppId]);
+                        $aRow = $st->fetch(\PDO::FETCH_ASSOC) ?: [];
+                    } catch (\Throwable $e) {}
+                }
+                foreach (['valid_id_path', 'sec_dti_path', 'business_permit_path', 'bir_cert_path'] as $col) {
+                    $list = $parseDocList($aRow[$col] ?? null);
+                    if (empty($list)) $list = $parseDocList($uRow[$col] ?? null);
+                    $viewingTenantDocs[$col] = $list;
+                }
             }
         }
 

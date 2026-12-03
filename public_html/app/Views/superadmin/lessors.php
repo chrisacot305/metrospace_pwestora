@@ -71,7 +71,7 @@
               <?php elseif ($isActive): ?>
                 <span class="badge badge-verified"><i class="ico ico-check-circle-fill"></i> Verified</span>
               <?php else: ?>
-                <span class="badge badge-suspended">Suspended</span>
+                <span class="badge badge-suspended">Suspended (Dormant)</span>
               <?php endif; ?>
             </td>
             <td class="action-cell">
@@ -143,6 +143,24 @@
             <i class="ico ico-x-lg"></i> Reject
           </button>
         </form>
+      </div>
+    <?php elseif ($reviewing['status'] === 'suspended'): ?>
+      <p class="drawer-section-title">Account dispute</p>
+      <div class="card drawer-card" style="padding:14px;">
+        <p class="info-text" style="margin-top:0;">
+          This account is <strong>dormant</strong>.
+          <?= $reviewDispute ? 'There is an open dispute with this lessor.' : 'No open dispute.' ?>
+        </p>
+        <?php if (!empty($reviewDormant)): ?>
+          <p class="info-text"><strong>Reason:</strong> <?= e($reviewDormant['reason']) ?></p>
+          <p class="info-text"><strong>Dormant for:</strong>
+            <?= e(\App\Services\DisputeService::duration((int) $reviewDormant['days'])) ?>
+            (since <?= e(date('M j, Y', strtotime((string) $reviewDormant['since']))) ?>)</p>
+        <?php endif; ?>
+        <a class="btn btn-primary w-100" style="display:flex; justify-content:center; align-items:center; gap:6px;"
+           href="/dashboard.php?page=disputes&amp;<?= $reviewDispute ? 'view=' . (int) $reviewDispute['id'] : 'new=1&amp;lessor=' . (int) $reviewing['id'] ?>">
+          <i class="ico ico-chat-square-text"></i> <?= $reviewDispute ? 'Open dispute conversation' : 'Open a dispute' ?>
+        </a>
       </div>
     <?php endif; ?>
   </div>

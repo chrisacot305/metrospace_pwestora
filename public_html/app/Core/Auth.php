@@ -43,16 +43,22 @@ final class Auth
             return $checked;
         }
         try {
-            $stmt = Database::connection()->prepare('SELECT password_hash FROM users WHERE id = ?');
+            $stmt = Database::connection()->prepare('SELECT password_hash, status FROM users WHERE id = ?');
             $stmt->execute([(int) $_SESSION['user']['id']]);
-            $hash = $stmt->fetchColumn();
+            $row = $stmt->fetch(\PDO::FETCH_ASSOC);
         } catch (\Throwable $e) {
             error_log('[Auth] password check skipped: ' . $e->getMessage());
             return $checked = true;
         }
-        if ($hash === false) {                       // account deleted
+        if ($row === false) {                        // account deleted
             self::logout();
             return $checked = false;
+        }
+        $hash = (string) $row['password_hash'];
+        // Keep the session's account status current, so a SuperAdmin suspension or a
+        // reinstatement (e.g. after an account dispute) takes effect without logging out.
+        if (isset($row['status']) && ($_SESSION['user']['status'] ?? null) !== $row['status']) {
+            $_SESSION['user']['status'] = $row['status'];
         }
         $fp = self::fingerprint((string) $hash);
         if (!isset($_SESSION['user']['pw_fp'])) {    // sessions from before this feature

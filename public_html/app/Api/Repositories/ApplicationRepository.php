@@ -24,10 +24,10 @@ final class ApplicationRepository extends Repository
             'checklist_negotiation' => 'LONGTEXT NULL',
             'lessor_rebuttal'       => 'TEXT NULL',
             'rebuttal_at'           => 'DATETIME NULL',
-            'valid_id_path'         => 'VARCHAR(255) NULL',
-            'sec_dti_path'          => 'VARCHAR(255) NULL',
-            'business_permit_path'  => 'VARCHAR(255) NULL',
-            'bir_cert_path'         => 'VARCHAR(255) NULL',
+            'valid_id_path'         => 'TEXT NULL',
+            'sec_dti_path'          => 'TEXT NULL',
+            'business_permit_path'  => 'TEXT NULL',
+            'bir_cert_path'         => 'TEXT NULL',
         ];
 
         foreach ($cols as $col => $def) {

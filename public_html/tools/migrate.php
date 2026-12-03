@@ -224,4 +224,16 @@ if ((int) $pdo->query('SELECT COUNT(*) FROM notice_types')->fetchColumn() === 0)
     echo "  = notice types already set up\n";
 }
 
+// --- Account disputes (SuperAdmin <-> dormant lessor), Dec 2026 ------------------
+// account_disputes + account_dispute_messages are created by DisputeModel on first use too.
+new App\Models\DisputeModel($pdo);
+echo "  ok tables account_disputes, account_dispute_messages\n";
+if (!is_dir(UPLOAD_DIR . '/disputes')) {
+    @mkdir(UPLOAD_DIR . '/disputes', 0755, true);
+}
+if (!is_file(UPLOAD_DIR . '/disputes/.htaccess')) {
+    @file_put_contents(UPLOAD_DIR . '/disputes/.htaccess', "Require all denied\n");
+    echo "  + protected uploads/disputes/\n";
+}
+
 echo "Done.\n";

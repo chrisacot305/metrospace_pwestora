@@ -457,6 +457,45 @@
       </div>
     <?php endif; ?>
 
+    <?php
+    $vDocLabels = [
+        'valid_id_path'        => ['label' => 'Valid Government ID',            'icon' => 'ico-person-badge'],
+        'sec_dti_path'         => ['label' => 'SEC / DTI Registration',         'icon' => 'ico-file-earmark-ruled'],
+        'business_permit_path' => ['label' => "Mayor's / Business Permit",      'icon' => 'ico-file-earmark-check'],
+        'bir_cert_path'        => ['label' => 'BIR Certificate / Registration', 'icon' => 'ico-file-earmark-text'],
+    ];
+    ?>
+    <div class="card" style="margin-bottom:16px;">
+      <p style="margin:0 0 10px; font-size:12.5px; font-weight:700; color:var(--ink-900);">
+        <i class="ico ico-folder2-open" style="color:var(--primary); margin-right:4px;"></i> Tenant Verification Documents
+      </p>
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <?php foreach ($vDocLabels as $colKey => $info):
+          $docPaths = $viewingTenantDocs[$colKey] ?? [];
+        ?>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg);">
+            <span style="font-size:12px; font-weight:500; color:var(--ink-800); display:flex; align-items:center; gap:6px;">
+              <i class="ico <?= $info['icon'] ?>" style="color:var(--ink-500);"></i> <?= $info['label'] ?>
+              <?php if (count($docPaths) > 1): ?>
+                <span style="font-size:11px; color:var(--ink-500); font-weight:600;">(<?= count($docPaths) ?> files)</span>
+              <?php endif; ?>
+            </span>
+            <?php if (!empty($docPaths)): ?>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <?php foreach ($docPaths as $idx => $p): ?>
+                  <a href="/<?= htmlspecialchars(ltrim($p, '/')) ?>" target="_blank" class="btn btn-primary" style="width:auto; padding:4px 10px; font-size:11.5px; display:inline-flex; align-items:center; gap:4px; text-decoration:none;">
+                    <i class="ico ico-box-arrow-up-right"></i> <?= count($docPaths) > 1 ? 'File ' . ($idx + 1) : 'View' ?>
+                  </a>
+                <?php endforeach; ?>
+              </div>
+            <?php else: ?>
+              <span style="font-size:11px; color:var(--ink-400); font-style:italic;">Not uploaded</span>
+            <?php endif; ?>
+          </div>
+        <?php endforeach; ?>
+      </div>
+    </div>
+
     <?php $vcs = $contractStatuses[(int) $viewingTenant['id']] ?? null; ?>
     <div style="margin-top:20px; display:flex; flex-direction:column; gap:8px;">
       <a class="btn btn-primary" style="width:100%; text-align:center; display:block; padding:10px 0; text-decoration:none;"

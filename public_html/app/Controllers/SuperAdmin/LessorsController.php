@@ -3,6 +3,7 @@ namespace App\Controllers\SuperAdmin;
 
 use App\Core\Controller;
 use App\Core\Csrf;
+use App\Models\DisputeModel;
 use App\Models\LessorModel;
 
 /** SuperAdmin → Verify Lessors (was modules/lessors.php) */
@@ -33,9 +34,12 @@ final class LessorsController extends Controller
                     if ($action === 'approve') {
                         $lessorModel->approveLessor($targetId, $adminId);
                         audit_log($this->pdo, $adminId, "Approved lessor ID $targetId");
+                        (new DisputeModel($this->pdo))->clearDormant($targetId);
                     } elseif ($action === 'reject') {
                         $lessorModel->rejectLessor($targetId);
                         audit_log($this->pdo, $adminId, "Rejected lessor ID $targetId");
+                        // A rejected lessor is dormant — record why and since when.
+                        (new DisputeModel($this->pdo))->markDormant($targetId, 'Verification documents rejected');
                     }
                     $this->redirect('/dashboard.php?page=lessors');
                 } catch (\Throwable $e) {
@@ -46,8 +50,19 @@ final class LessorsController extends Controller
         }
 
         $reviewing = null;
+        $reviewDispute = null;
+        $reviewDormant = null;
         if (isset($_GET['review'])) {
             $reviewing = $lessorModel->getLessorById((int) $_GET['review']);
+            if ($reviewing && $reviewing['status'] === 'suspended') {
+                try {
+                    $dm = new DisputeModel($this->pdo);
+                    $reviewDispute = $dm->openForLessor((int) $reviewing['id']);
+                    $reviewDormant = $dm->dormantInfo((int) $reviewing['id']);
+                } catch (\Throwable $e) {
+                    error_log('Dispute lookup failed: ' . $e->getMessage());
+                }
+            }
         }
 
         $allLessors = $lessorModel->getAllLessors();

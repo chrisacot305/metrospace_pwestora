@@ -47,12 +47,29 @@
     <tbody>
       <?php if (!$applications): ?>
         <tr><td colspan="8" style="text-align:center; color:var(--ink-500);">No applications yet.</td></tr>
-      <?php else: foreach ($applications as $a): 
+      <?php else:
+          $parseAppDocPaths = static function ($raw): array {
+              if (empty($raw)) return [];
+              $str = trim((string) $raw);
+              if ($str === '') return [];
+              if ($str[0] === '[') {
+                  $decoded = json_decode($str, true);
+                  if (is_array($decoded)) {
+                      return array_values(array_filter(array_map('strval', $decoded)));
+                  }
+              }
+              return [$str];
+          };
+          foreach ($applications as $a): 
           $appDocs = 0;
-          if (!empty($a['valid_id_path'])) $appDocs++;
-          if (!empty($a['sec_dti_path'])) $appDocs++;
-          if (!empty($a['business_permit_path'])) $appDocs++;
-          if (!empty($a['bir_cert_path'])) $appDocs++;
+          $totalDocFiles = 0;
+          foreach (['valid_id_path', 'sec_dti_path', 'business_permit_path', 'bir_cert_path'] as $col) {
+              $list = $parseAppDocPaths($a[$col] ?? null);
+              if (!empty($list)) {
+                  $appDocs++;
+                  $totalDocFiles += count($list);
+              }
+          }
           
           // Generate hidden search text for this row
           $searchBlob = strtolower(trim(implode(' ', array_filter([
@@ -75,7 +92,7 @@
           <td>
             <?php if ($appDocs > 0): ?>
               <span class="badge" style="background:#e6f4ea; color:#137333; font-weight:600;">
-                <i class="ico ico-file-earmark-check"></i> <?= $appDocs ?>/4 Docs
+                <i class="ico ico-file-earmark-check"></i> <?= $appDocs ?>/4 Docs<?= $totalDocFiles > $appDocs ? " ({$totalDocFiles} files)" : '' ?>
               </span>
             <?php else: ?>
               <span style="font-size:11.5px; color:var(--ink-400);">None</span>
@@ -401,15 +418,37 @@
         <i class="ico ico-folder2-open" style="color:var(--primary); margin-right:4px;"></i> Tenant Verification Documents
       </p>
       <div style="display:flex; flex-direction:column; gap:8px;">
-        <?php foreach ($tenantDocLabels as $key => $info): $path = $reviewing[$key] ?? null; ?>
-          <div style="display:flex; justify-content:space-between; align-items:center; padding:9px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg);">
+        <?php
+        $parseReviewDocs = static function ($raw): array {
+            if (empty($raw)) return [];
+            $str = trim((string) $raw);
+            if ($str === '') return [];
+            if ($str[0] === '[') {
+                $decoded = json_decode($str, true);
+                if (is_array($decoded)) {
+                    return array_values(array_filter(array_map('strval', $decoded)));
+                }
+            }
+            return [$str];
+        };
+        foreach ($tenantDocLabels as $key => $info):
+          $docPaths = $parseReviewDocs($reviewing[$key] ?? null);
+        ?>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg);">
             <span style="font-size:12px; font-weight:500; color:var(--ink-800); display:flex; align-items:center; gap:6px;">
               <i class="ico <?= $info['icon'] ?>" style="color:var(--ink-500);"></i> <?= $info['label'] ?>
+              <?php if (count($docPaths) > 1): ?>
+                <span style="font-size:11px; color:var(--ink-500); font-weight:600;">(<?= count($docPaths) ?> files)</span>
+              <?php endif; ?>
             </span>
-            <?php if (!empty($path)): ?>
-              <a href="/<?= htmlspecialchars($path) ?>" target="_blank" class="btn btn-primary" style="width:auto; padding:4px 10px; font-size:11.5px; display:inline-flex; align-items:center; gap:4px; text-decoration:none;">
-                <i class="ico ico-box-arrow-up-right"></i> View
-              </a>
+            <?php if (!empty($docPaths)): ?>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <?php foreach ($docPaths as $idx => $p): ?>
+                  <a href="/<?= htmlspecialchars(ltrim($p, '/')) ?>" target="_blank" class="btn btn-primary" style="width:auto; padding:4px 10px; font-size:11.5px; display:inline-flex; align-items:center; gap:4px; text-decoration:none;">
+                    <i class="ico ico-box-arrow-up-right"></i> <?= count($docPaths) > 1 ? 'File ' . ($idx + 1) : 'View' ?>
+                  </a>
+                <?php endforeach; ?>
+              </div>
             <?php else: ?>
               <span style="font-size:11px; color:var(--ink-400); font-style:italic;">Not uploaded</span>
             <?php endif; ?>

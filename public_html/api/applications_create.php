@@ -21,6 +21,7 @@ use Api\Services\FileUploadService;
 
 const DOC_ALLOWED_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
 const DOC_MAX_MB      = 10;
+const DOC_MAX_FILES_PER_FIELD = 10;
 const NEGOTIATION_MAX_BYTES = 65535;
 
 Request::requireMethod('POST');
@@ -66,6 +67,41 @@ if ($negotiation) {
     }
 }
 
+// Normalize single or multi-file $_FILES entries for each required document slot.
+$normalizedFiles = [];
+$missingFields = [];
+foreach (array_keys(ApplicationRepository::DOCUMENT_COLUMNS) as $field) {
+    $fileList = [];
+    if (!empty($_FILES[$field])) {
+        $raw = $_FILES[$field];
+        if (is_array($raw['name'] ?? null)) {
+            $count = count($raw['name']);
+            for ($i = 0; $i < $count && count($fileList) < DOC_MAX_FILES_PER_FIELD; $i++) {
+                if (($raw['error'][$i] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+                    $fileList[] = [
+                        'name'     => $raw['name'][$i] ?? '',
+                        'type'     => $raw['type'][$i] ?? '',
+                        'tmp_name' => $raw['tmp_name'][$i] ?? '',
+                        'error'    => $raw['error'][$i] ?? UPLOAD_ERR_NO_FILE,
+                        'size'     => $raw['size'][$i] ?? 0,
+                    ];
+                }
+            }
+        } elseif (($raw['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+            $fileList[] = $raw;
+        }
+    }
+    if (empty($fileList)) {
+        $missingFields[] = $field;
+    } else {
+        $normalizedFiles[$field] = $fileList;
+    }
+}
+
+if (!empty($missingFields)) {
+    json_error('All 4 verification documents are required (at least 1 image each). Missing: ' . implode(', ', $missingFields), 422);
+}
+
 $appId = $applications->create([
     'property_id'           => $propertyId,
     'lessor_id'             => $property['lessor_id'],
@@ -77,29 +113,55 @@ $appId = $applications->create([
     'checklist_negotiation' => $negotiationJson,
 ]);
 
-// Save uploaded verification documents (a bad file is logged and skipped, like before).
+// Save uploaded verification documents (supports 1 or multiple files per document type).
 $uploader = new FileUploadService();
 $paths = [];
-foreach (array_keys(ApplicationRepository::DOCUMENT_COLUMNS) as $field) {
-    if (empty($_FILES[$field]) || is_array($_FILES[$field]['name'] ?? null)) {
-        continue;
-    }
-    try {
-        $path = $uploader->save(
-            $_FILES[$field],
-            UPLOAD_DIR . "/applications/{$appId}",
-            "uploads/applications/{$appId}",
-            $field,
-            DOC_ALLOWED_EXT,
-            DOC_MAX_MB
-        );
-        if ($path !== null) {
-            $paths[$field] = $path;
+foreach ($normalizedFiles as $field => $fileList) {
+    $savedForField = [];
+    foreach ($fileList as $idx => $singleFile) {
+        try {
+            $prefix = count($fileList) > 1 ? "{$field}_" . ($idx + 1) : $field;
+            $path = $uploader->save(
+                $singleFile,
+                UPLOAD_DIR . "/applications/{$appId}",
+                "uploads/applications/{$appId}",
+                $prefix,
+                DOC_ALLOWED_EXT,
+                DOC_MAX_MB
+            );
+            if ($path !== null) {
+                $savedForField[] = $path;
+            }
+        } catch (RuntimeException $e) {
+            error_log('Application doc upload error: ' . $e->getMessage());
         }
-    } catch (RuntimeException $e) {
-        error_log('Application doc upload error: ' . $e->getMessage());
+    }
+    if (count($savedForField) === 1) {
+        $paths[$field] = $savedForField[0];
+    } elseif (count($savedForField) > 1) {
+        $paths[$field] = json_encode($savedForField, JSON_UNESCAPED_SLASHES);
     }
 }
 $applications->setDocumentPaths($appId, $paths);
+
+// Mirror uploaded verification docs into the user's Profile Document Library
+if (!empty($paths)) {
+    try {
+        $uSets = [];
+        $uParams = [];
+        foreach ($paths as $field => $val) {
+            if (!isset(ApplicationRepository::DOCUMENT_COLUMNS[$field])) continue;
+            $col = ApplicationRepository::DOCUMENT_COLUMNS[$field];
+            $uSets[] = "`$col` = ?";
+            $uParams[] = $val;
+        }
+        if ($uSets) {
+            $uParams[] = (int) $lessee['id'];
+            $pdo->prepare('UPDATE users SET ' . implode(', ', $uSets) . ' WHERE id = ?')->execute($uParams);
+        }
+    } catch (\Throwable $e) {
+        error_log('Mirror application docs to user library skipped: ' . $e->getMessage());
+    }
+}
 
 json_ok(['application_id' => $appId], 201);

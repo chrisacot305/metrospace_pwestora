@@ -26,6 +26,7 @@ return [
         ['id' => 'lessors',     'label' => 'Verify Lessors',   'icon' => 'ico-shield-check'],
         ['id' => 'properties',  'label' => 'Verify Properties','icon' => 'ico-building'],
         ['id' => 'users',       'label' => 'User Management',  'icon' => 'ico-people'],
+        ['id' => 'disputes',    'label' => 'Account Disputes', 'icon' => 'ico-chat-square-text'],
         ['id' => 'notify',      'label' => 'Notify Lessors',   'icon' => 'ico-megaphone'],
         ['id' => 'revenue',     'label' => 'Revenue',          'icon' => 'ico-bar-chart'],
         ['id' => 'audit',       'label' => 'Audit Logs',       'icon' => 'ico-journal-text'],

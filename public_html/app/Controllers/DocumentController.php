@@ -4,6 +4,7 @@ namespace App\Controllers;
 use App\Core\Auth;
 use App\Core\Controller;
 use App\Core\View;
+use App\Models\DisputeModel;
 use App\Models\LeaseContractModel;
 use App\Models\LessorProfileModel;
 use App\Models\TenantModel;
@@ -104,6 +105,43 @@ final class DocumentController extends Controller
             die('File not found.');
         }
 
+        $this->sendFile($full);
+    }
+
+    /**
+     * Account-dispute evidence (uploads/disputes/{lessorId}/...). Blocked from direct download
+     * by uploads/disputes/.htaccess; only the SuperAdmin or the lessor of that dispute can open it.
+     */
+    public function disputeFile(): void
+    {
+        Auth::requireLogin();
+        $user = Auth::user();
+
+        $file = is_string($_GET['file'] ?? null) ? ltrim($_GET['file'], '/') : '';
+        if (!preg_match('#^uploads/disputes/\d+/[A-Za-z0-9_\-]+\.(pdf|jpg|jpeg|png|webp)$#', $file)) {
+            http_response_code(404);
+            die('File not found.');
+        }
+
+        $isAdmin = $user['role'] === 'superadmin' && $user['status'] === 'active';
+        $owner   = (new DisputeModel($this->pdo))->lessorOfAttachment($file);
+        $isOwner = $owner !== null && $user['role'] === 'lessor' && $owner === (int) $user['id'];
+        if ($owner === null || (!$isAdmin && !$isOwner)) {
+            http_response_code(403);
+            die('You do not have access to this file.');
+        }
+
+        $full = realpath(APP_ROOT . '/' . $file);
+        $base = realpath(UPLOAD_DIR . '/disputes');
+        if ($full === false || $base === false || !str_starts_with($full, $base . DIRECTORY_SEPARATOR) || !is_file($full)) {
+            http_response_code(404);
+            die('File not found.');
+        }
+        $this->sendFile($full);
+    }
+
+    private function sendFile(string $full): void
+    {
         $types = ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
         $ext = strtolower(pathinfo($full, PATHINFO_EXTENSION));
         header('Content-Type: ' . $types[$ext]);

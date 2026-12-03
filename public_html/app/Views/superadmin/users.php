@@ -114,6 +114,11 @@ if (!empty($usersList)) {
                     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Reinstate
                   </button>
                 </form>
+                <?php $dspId = $openDisputes[(int) $u['id']] ?? null; ?>
+                <a class="btn btn-outline btn-sm" style="display:inline-flex; align-items:center; margin-left:6px;"
+                   href="/dashboard.php?page=disputes&amp;<?= $dspId ? 'view=' . $dspId : 'new=1&amp;lessor=' . (int) $u['id'] ?>">
+                  <i class="ico ico-chat-square-text" style="margin-right:4px;"></i> <?= $dspId ? 'View dispute' : 'Dispute' ?>
+                </a>
               <?php else: ?>
                 <button type="button" class="btn btn-sm btn-danger-soft" onclick="openSuspendModal(<?= $u['id'] ?>)" style="display:inline-flex; align-items:center;">
                   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg> Suspend
@@ -148,12 +153,27 @@ if (!empty($usersList)) {
       Are you sure you want to suspend <strong id="suspendUserName"></strong>? They will instantly lose access to the platform.
     </p>
     
-    <form id="suspend-modal-form" method="POST" class="modal-actions">
+    <form id="suspend-modal-form" method="POST">
       <input type="hidden" name="csrf_token" value="<?= csrf_token() ?>">
       <input type="hidden" name="toggle_user_id" id="suspendUserIdInput" value="">
-      
-      <button type="button" class="btn btn-outline flex-1" onclick="closeSuspendModal()">Cancel</button>
-      <button type="submit" class="btn btn-reject flex-1">Yes, Suspend</button>
+
+      <div class="field" style="text-align:left;">
+        <label for="suspendReason">Reason (the account becomes dormant)</label>
+        <select id="suspendReason" name="suspend_reason" required>
+          <?php foreach ($suspendReasons as $r): ?>
+            <option value="<?= e($r) ?>"><?= e($r) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="field" style="text-align:left;">
+        <label for="suspendNote">Details (optional)</label>
+        <input id="suspendNote" type="text" name="suspend_note" maxlength="200" placeholder="e.g. Business permit expired Nov 2026">
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-outline flex-1" onclick="closeSuspendModal()">Cancel</button>
+        <button type="submit" class="btn btn-reject flex-1">Yes, Suspend</button>
+      </div>
     </form>
   </div>
 </div>
@@ -229,7 +249,8 @@ function updateUserRow(userId, newStatus) {
         actionCell.innerHTML = '<button type="button" class="btn btn-sm btn-danger-soft" onclick="openSuspendModal(' + userId + ')" style="display:inline-flex; align-items:center;"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg> Suspend</button>';
     } else if (newStatus === 'suspended') {
         statusCell.innerHTML = '<span class="badge badge-suspended"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg> Suspended</span>';
-        actionCell.innerHTML = '<form method="POST" class="ajax-toggle-form action-inline"><input type="hidden" name="csrf_token" value="' + globalCsrfToken + '"><input type="hidden" name="toggle_user_id" value="' + userId + '"><button class="btn btn-primary btn-sm" type="submit" style="display:inline-flex; align-items:center;"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Reinstate</button></form>';
+        actionCell.innerHTML = '<form method="POST" class="ajax-toggle-form action-inline"><input type="hidden" name="csrf_token" value="' + globalCsrfToken + '"><input type="hidden" name="toggle_user_id" value="' + userId + '"><button class="btn btn-primary btn-sm" type="submit" style="display:inline-flex; align-items:center;"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Reinstate</button></form>'
+            + ' <a class="btn btn-outline btn-sm" style="display:inline-flex; align-items:center; margin-left:6px;" href="/dashboard.php?page=disputes&new=1&lessor=' + userId + '"><i class="ico ico-chat-square-text" style="margin-right:4px;"></i> Dispute</a>';
     }
     
     bindAjaxForms(); 

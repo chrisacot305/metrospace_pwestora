@@ -155,9 +155,20 @@ final class AuthController extends Controller
         if ($user['status'] === 'active') {
             $this->redirect('/dashboard.php');
         }
+        $isSuspended = $user['status'] === 'suspended';
+        $openDispute = null;
+        if ($isSuspended && $user['role'] === 'lessor') {
+            try {
+                $openDispute = (new \App\Models\DisputeModel($this->pdo))->openForLessor((int) $user['id']);
+            } catch (\Throwable $e) {
+                error_log('Pending page dispute lookup failed: ' . $e->getMessage());
+            }
+        }
         View::render('auth/pending', [
             'user'        => $user,
-            'isSuspended' => $user['status'] === 'suspended',
+            'isSuspended' => $isSuspended,
+            'canDispute'  => $isSuspended && $user['role'] === 'lessor',
+            'openDispute' => $openDispute,
         ]);
     }
 }

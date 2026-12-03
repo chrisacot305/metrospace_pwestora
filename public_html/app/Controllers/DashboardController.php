@@ -5,6 +5,7 @@ use App\Core\Auth;
 use App\Core\Controller;
 use App\Core\Csrf;
 use App\Core\View;
+use App\Models\DisputeModel;
 use App\Models\NotifyModel;
 use App\Models\PaymentModel;
 
@@ -40,6 +41,7 @@ final class DashboardController extends Controller
             'lessors'    => SuperAdmin\LessorsController::class,
             'properties' => SuperAdmin\PropertiesController::class,
             'users'      => SuperAdmin\UsersController::class,
+            'disputes'   => SuperAdmin\DisputesController::class,
             'notify'     => SuperAdmin\NotifyController::class,
             'revenue'    => SuperAdmin\RevenueController::class,
             'audit'      => SuperAdmin\AuditController::class,
@@ -121,6 +123,15 @@ final class DashboardController extends Controller
             $data['notices']     = array_slice($data['allNotices'], 0, 5);
             $data['unreadCount'] = $notify->unreadCount((int) $user['id']);
             $data['pendingPaymentsCount'] = (new PaymentModel($this->pdo))->pendingCountForLessor((int) $user['id']);
+        }
+        if ($user['role'] === 'superadmin') {
+            // Sidebar badge: open account disputes where the lessor is waiting for a reply.
+            try {
+                $data['disputesAwaitingCount'] = (new DisputeModel($this->pdo))->awaitingAdminCount();
+            } catch (\Throwable $e) {
+                error_log('Dispute badge failed: ' . $e->getMessage());
+                $data['disputesAwaitingCount'] = 0;
+            }
         }
         return $data;
     }

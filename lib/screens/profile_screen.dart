@@ -8,6 +8,7 @@ import 'lease_contract_screen.dart';
 import 'violations_screen.dart';
 import 'payment_arrangement_screen.dart';
 import 'personal_info_screen.dart';
+import 'my_documents_screen.dart';
 import 'messages_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -258,6 +259,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     MaterialPageRoute(builder: (_) => const PersonalInfoScreen()),
                   );
                   _loadProfile();
+                },
+              ),
+              _buildMenuItem(
+                icon: Icons.folder_outlined,
+                title: 'My Documents',
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => MyDocumentsScreen(
+                        lease: _leaseData ?? widget.lease,
+                      ),
+                    ),
+                  );
                 },
               ),
             ]),

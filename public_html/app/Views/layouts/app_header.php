@@ -4,7 +4,8 @@
  * (Was includes/header.php. The database queries and "mark as read" handling that used to
  *  live at the top of that file are now in app/Controllers/DashboardController.php.)
  *
- * Expects: $user, $page, $nav, $roleLabel, $notices, $allNotices, $unreadCount, $pendingPaymentsCount
+ * Expects: $user, $page, $nav, $roleLabel, $notices, $allNotices, $unreadCount, $pendingPaymentsCount,
+ *          $disputesAwaitingCount (superadmin only)
  */
 ?>
 <!DOCTYPE html>
@@ -33,6 +34,9 @@
           <i class="ico <?= $item['icon'] ?>"></i> <span><?= $item['label'] ?></span>
           <?php if ($item['id'] === 'payments' && !empty($pendingPaymentsCount)): ?>
             <span class="badge badge-pending" style="margin-left:auto; font-size:11px; padding:2px 7px;"><?= $pendingPaymentsCount ?></span>
+          <?php endif; ?>
+          <?php if ($item['id'] === 'disputes' && !empty($disputesAwaitingCount)): ?>
+            <span class="badge badge-pending" style="margin-left:auto; font-size:11px; padding:2px 7px;" title="Lessors waiting for your reply"><?= (int) $disputesAwaitingCount ?></span>
           <?php endif; ?>
         </a>
       <?php endforeach; ?>

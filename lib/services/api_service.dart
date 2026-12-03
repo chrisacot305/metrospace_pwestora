@@ -482,6 +482,99 @@ class ApiService {
     return prop;
   }
 
+  // ---------------- Profile Document Library ----------------
+
+  static Future<Map<String, dynamic>> fetchProfileDocuments({int? tenantId}) async {
+    final query = (tenantId != null && tenantId > 0) ? '?tenant_id=$tenantId' : '';
+    return await _getJson('profile_documents.php$query', auth: true);
+  }
+
+  static Future<Map<String, dynamic>> uploadProfileDocuments({
+    required String docType,
+    required List<Map<String, dynamic>> files,
+    int? tenantId,
+  }) async {
+    final token = await getToken();
+    final uri = Uri.parse('$baseUrl/profile_documents.php');
+    final request = http.MultipartRequest('POST', uri);
+    if (token != null) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.fields['action'] = 'upload';
+    request.fields['doc_type'] = docType;
+    if (tenantId != null && tenantId > 0) {
+      request.fields['tenant_id'] = tenantId.toString();
+    }
+    final fieldName = files.length > 1 ? 'files[]' : 'file';
+    for (int i = 0; i < files.length; i++) {
+      final bytes = files[i]['bytes'] as List<int>?;
+      final filename = files[i]['filename'] as String? ?? '${docType}_${i + 1}.jpg';
+      if (bytes != null && bytes.isNotEmpty) {
+        request.files.add(http.MultipartFile.fromBytes(fieldName, bytes, filename: filename));
+      }
+    }
+    try {
+      final streamedRes = await request.send().timeout(const Duration(seconds: 90));
+      final res = await http.Response.fromStream(streamedRes);
+      return _handleResponse(res);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw wrapError(e);
+    }
+  }
+
+  static Future<Map<String, dynamic>> replaceProfileDocument({
+    required String docType,
+    required String oldPath,
+    required List<int> bytes,
+    required String filename,
+    int? tenantId,
+  }) async {
+    final token = await getToken();
+    final uri = Uri.parse('$baseUrl/profile_documents.php');
+    final request = http.MultipartRequest('POST', uri);
+    if (token != null) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.fields['action'] = 'replace';
+    request.fields['doc_type'] = docType;
+    request.fields['old_path'] = oldPath;
+    if (tenantId != null && tenantId > 0) {
+      request.fields['tenant_id'] = tenantId.toString();
+    }
+    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    try {
+      final streamedRes = await request.send().timeout(const Duration(seconds: 60));
+      final res = await http.Response.fromStream(streamedRes);
+      return _handleResponse(res);
+    } on ApiException {
+      rethrow;
+    } catch (e) {
+      throw wrapError(e);
+    }
+  }
+
+  static Future<Map<String, dynamic>> deleteProfileDocument({
+    required String docType,
+    required String path,
+    int? tenantId,
+  }) async {
+    final body = <String, dynamic>{
+      'action': 'delete',
+      'doc_type': docType,
+      'path': path,
+    };
+    if (tenantId != null && tenantId > 0) {
+      body['tenant_id'] = tenantId;
+    }
+    return await _postJson(
+      'profile_documents.php',
+      body,
+      auth: true,
+    );
+  }
+
   // ---------------- Applications & Checklist ----------------
 
   static Future<int> submitApplication({
@@ -490,7 +583,7 @@ class ApiService {
     required int termMonths,
     required double rent,
     Map<String, dynamic>? checklistNegotiation,
-    Map<String, Map<String, dynamic>>? documents,
+    Map<String, List<Map<String, dynamic>>>? documents,
   }) async {
     final token = await getToken();
     final uri = Uri.parse('$baseUrl/applications_create.php');
@@ -511,19 +604,23 @@ class ApiService {
     if (documents != null) {
       for (final entry in documents.entries) {
         final key = entry.key;
-        final doc = entry.value;
-        final bytes = doc['bytes'] as List<int>?;
-        final filename = doc['filename'] as String? ?? '$key.jpg';
-        if (bytes != null && bytes.isNotEmpty) {
-          request.files.add(
-            http.MultipartFile.fromBytes(key, bytes, filename: filename),
-          );
+        final docs = entry.value;
+        final fieldName = docs.length > 1 ? '$key[]' : key;
+        for (int i = 0; i < docs.length; i++) {
+          final doc = docs[i];
+          final bytes = doc['bytes'] as List<int>?;
+          final filename = doc['filename'] as String? ?? '${key}_${i + 1}.jpg';
+          if (bytes != null && bytes.isNotEmpty) {
+            request.files.add(
+              http.MultipartFile.fromBytes(fieldName, bytes, filename: filename),
+            );
+          }
         }
       }
     }
 
     try {
-      final streamedRes = await request.send().timeout(const Duration(seconds: 40));
+      final streamedRes = await request.send().timeout(const Duration(seconds: 90));
       final res = await http.Response.fromStream(streamedRes);
       final data = _handleResponse(res);
       return data['application_id'] as int;

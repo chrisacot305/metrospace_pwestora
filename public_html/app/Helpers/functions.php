@@ -51,6 +51,9 @@ function upload_url(?string $path): string
     if (str_starts_with($path, 'uploads/verification/')) {
         return '/view_document.php?file=' . rawurlencode($path);
     }
+    if (str_starts_with($path, 'uploads/disputes/')) {          // account-dispute evidence (private)
+        return '/dispute_file.php?file=' . rawurlencode($path);
+    }
     return '/' . $path;
 }
 

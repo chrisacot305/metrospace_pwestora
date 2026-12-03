@@ -35,10 +35,19 @@
         <div style="font-size:40px; margin-bottom:8px;">🚫</div>
         <h2 class="auth-title">Account Suspended</h2>
         <p class="auth-sub">
-          Hi <?= htmlspecialchars($user['name']) ?>, your account access has been suspended.
-          If you believe this is a mistake, please contact Pwestora support at
-          <?= htmlspecialchars($user['email']) ?> for assistance.
+          Hi <?= htmlspecialchars($user['name']) ?>, your account is currently dormant (suspended).
+          If you believe this is a mistake, you can file a dispute and talk directly with the
+          Pwestora admin team.
         </p>
+        <?php if (!empty($canDispute)): ?>
+          <?php if (!empty($openDispute)): ?>
+            <p class="auth-sub" style="margin-top:-6px;"><strong>You have an open dispute.</strong>
+              <?= ($openDispute['last_sender_role'] ?? '') === 'superadmin' ? 'The admin has replied.' : 'It is under review.' ?></p>
+          <?php endif; ?>
+          <a href="/account_dispute.php" class="btn btn-accent" style="display:flex; justify-content:center; width:100%; margin-bottom:10px;">
+            <?= !empty($openDispute) ? 'View my dispute' : 'File a dispute' ?>
+          </a>
+        <?php endif; ?>
       <?php else: ?>
         <div style="font-size:40px; margin-bottom:8px;">⏳</div>
         <h2 class="auth-title">Account Under Review</h2>

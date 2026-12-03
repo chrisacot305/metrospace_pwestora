@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../theme.dart';
@@ -59,8 +60,24 @@ class _ApplyScreenState extends State<ApplyScreen> {
   bool _submitted = false;
   Map<String, dynamic>? _submittedNegotiationPayload;
 
-  // Uploaded documents storage (key -> doc)
-  final Map<String, _UploadedDoc> _uploadedDocs = {};
+  // Uploaded documents storage (key -> list of docs, up to 10 per category)
+  static const int _maxDocsPerCategory = 10;
+  final Map<String, List<_UploadedDoc>> _uploadedDocs = {};
+  bool _importingLibraryDocs = false;
+
+  List<_UploadedDoc> _docsFor(String key) => _uploadedDocs[key] ?? const [];
+
+  int get _totalUploadedFiles =>
+      _uploadedDocs.values.fold(0, (sum, list) => sum + list.length);
+
+  int get _completedDocCategories => _docFields
+      .where((f) => _docsFor(f['key'] as String).isNotEmpty)
+      .length;
+
+  List<String> get _missingDocTitles => _docFields
+      .where((f) => _docsFor(f['key'] as String).isEmpty)
+      .map((f) => f['title'] as String)
+      .toList();
 
   final List<Map<String, dynamic>> _businessCategories = [
     {'label': 'Food & Beverage', 'icon': Icons.restaurant_rounded},
@@ -368,11 +385,14 @@ class _ApplyScreenState extends State<ApplyScreen> {
       final prefs = await SharedPreferences.getInstance();
       final Map<String, dynamic> docMap = {};
       for (final entry in _uploadedDocs.entries) {
-        docMap[entry.key] = {
-          'filename': entry.value.filename,
-          'path': entry.value.path,
-          'base64': base64Encode(entry.value.bytes),
-        };
+        if (entry.value.isEmpty) continue;
+        docMap[entry.key] = entry.value
+            .map((doc) => {
+                  'filename': doc.filename,
+                  'path': doc.path,
+                  'base64': base64Encode(doc.bytes),
+                })
+            .toList();
       }
 
       final Map<String, dynamic> checklistMap = {};
@@ -418,20 +438,31 @@ class _ApplyScreenState extends State<ApplyScreen> {
       int restoredDocCount = 0;
       if (docMap != null && docMap.isNotEmpty) {
         for (final entry in docMap.entries) {
-          final data = entry.value as Map<String, dynamic>;
-          final base64Str = data['base64'] as String?;
-          final filename = data['filename'] as String? ?? '${entry.key}.jpg';
-          final path = data['path'] as String? ?? '';
-          if (base64Str != null && base64Str.isNotEmpty) {
-            try {
-              final bytes = base64Decode(base64Str);
-              _uploadedDocs[entry.key] = _UploadedDoc(
-                bytes: bytes,
-                filename: filename,
-                path: path,
-              );
-              restoredDocCount++;
-            } catch (_) {}
+          final val = entry.value;
+          final List<dynamic> items = val is List ? val : (val is Map ? [val] : const []);
+          final restoredList = <_UploadedDoc>[];
+          for (final rawItem in items) {
+            if (rawItem is! Map) continue;
+            final data = Map<String, dynamic>.from(rawItem);
+            final base64Str = data['base64'] as String?;
+            final filename = data['filename'] as String? ?? '${entry.key}.jpg';
+            final path = data['path'] as String? ?? '';
+            if (base64Str != null && base64Str.isNotEmpty) {
+              try {
+                final bytes = base64Decode(base64Str);
+                restoredList.add(
+                  _UploadedDoc(
+                    bytes: bytes,
+                    filename: filename,
+                    path: path,
+                  ),
+                );
+                restoredDocCount++;
+              } catch (_) {}
+            }
+          }
+          if (restoredList.isNotEmpty) {
+            _uploadedDocs[entry.key] = restoredList;
           }
         }
       }
@@ -565,9 +596,39 @@ class _ApplyScreenState extends State<ApplyScreen> {
   }
 
   void _proceedToChecklist() {
+    final missing = _missingDocTitles;
+    if (missing.isNotEmpty) {
+      setState(
+        () => _error =
+            'All documents are required (at least 1 image each). Missing: ${missing.join(', ')}',
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.upload_file_rounded, color: Colors.white, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Please attach at least 1 image for all ${missing.length} remaining required document(s).',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+      return;
+    }
     _saveDraft();
     HapticFeedback.lightImpact();
-    setState(() => _currentStep = 2);
+    setState(() {
+      _error = null;
+      _currentStep = 2;
+    });
   }
 
   Future<void> _selectTargetDate() async {
@@ -610,28 +671,316 @@ class _ApplyScreenState extends State<ApplyScreen> {
     }
   }
 
+  Future<void> _importFromProfileLibrary() async {
+    if (_importingLibraryDocs) return;
+    setState(() => _importingLibraryDocs = true);
+    try {
+      final data = await ApiService.fetchProfileDocuments();
+      final rawDocs = (data['documents'] as Map?) ?? {};
+      int importedFiles = 0;
+
+      for (final f in _docFields) {
+        final key = f['key'] as String;
+        if (_docsFor(key).isNotEmpty) continue; // Keep user's current selection if already attached
+        final list = rawDocs[key];
+        if (list is! List || list.isEmpty) continue;
+
+        final fetched = <_UploadedDoc>[];
+        for (int i = 0; i < list.length && i < _maxDocsPerCategory; i++) {
+          final item = list[i];
+          if (item is! Map) continue;
+          final url = (item['url'] ?? '').toString();
+          final filename = (item['filename'] ?? '${key}_${i + 1}.jpg').toString();
+          if (url.isEmpty) continue;
+          try {
+            final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
+            if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
+              fetched.add(
+                _UploadedDoc(
+                  bytes: res.bodyBytes,
+                  filename: filename,
+                  path: url,
+                ),
+              );
+              importedFiles++;
+            }
+          } catch (_) {}
+        }
+        if (fetched.isNotEmpty) {
+          _uploadedDocs[key] = fetched;
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _importingLibraryDocs = false;
+        if (_missingDocTitles.isEmpty) _error = null;
+      });
+      await _saveDraft();
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            importedFiles > 0
+                ? 'Loaded $importedFiles file(s) from My Documents.'
+                : 'No additional saved documents found in My Documents.',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: importedFiles > 0 ? AppColors.primary : AppColors.ink700,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _importingLibraryDocs = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ApiService.errorMessage(e)),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   Future<void> _pickDocument(String key, ImageSource source) async {
     try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(source: source, imageQuality: 85);
-      if (picked == null) return;
-
-      final bytes = await picked.readAsBytes();
-      setState(() {
-        _uploadedDocs[key] = _UploadedDoc(
-          bytes: bytes,
-          filename: picked.name.isNotEmpty ? picked.name : '$key.jpg',
-          path: picked.path,
+      final currentList = List<_UploadedDoc>.from(_docsFor(key));
+      final remaining = _maxDocsPerCategory - currentList.length;
+      if (remaining <= 0) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Maximum $_maxDocsPerCategory images allowed per document.'),
+            behavior: SnackBarBehavior.floating,
+          ),
         );
+        return;
+      }
+
+      final picker = ImagePicker();
+      final List<XFile> pickedFiles;
+      if (source == ImageSource.gallery) {
+        pickedFiles = await picker.pickMultiImage(imageQuality: 85);
+      } else {
+        final single = await picker.pickImage(source: source, imageQuality: 85);
+        pickedFiles = single != null ? [single] : const [];
+      }
+      if (pickedFiles.isEmpty) return;
+
+      final toAdd = pickedFiles.take(remaining).toList();
+      final addedDocs = <_UploadedDoc>[];
+      for (int i = 0; i < toAdd.length; i++) {
+        final picked = toAdd[i];
+        final bytes = await picked.readAsBytes();
+        addedDocs.add(
+          _UploadedDoc(
+            bytes: bytes,
+            filename: picked.name.isNotEmpty
+                ? picked.name
+                : '${key}_${currentList.length + i + 1}.jpg',
+            path: picked.path,
+          ),
+        );
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _uploadedDocs[key] = [...currentList, ...addedDocs];
+        if (_missingDocTitles.isEmpty) {
+          _error = null;
+        }
       });
       await _saveDraft();
       HapticFeedback.selectionClick();
+
+      if (pickedFiles.length > remaining && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Added $remaining image(s). Maximum $_maxDocsPerCategory images per document.',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not attach image: $e')),
       );
     }
+  }
+
+  void _showFullImagePreview(_UploadedDoc doc) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              child: Center(
+                child: Image.memory(doc.bytes, fit: BoxFit.contain),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showDocumentGallerySheet(String key, String title) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? AppColors.navyCard : AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final docs = _docsFor(key);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.white24 : Colors.black12,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '$title (${docs.length})',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: isDark ? Colors.white : AppColors.ink900,
+                          ),
+                        ),
+                      ),
+                      if (docs.length < _maxDocsPerCategory)
+                        TextButton.icon(
+                          onPressed: () {
+                            Navigator.of(sheetCtx).pop();
+                            _showPickOptions(key, title);
+                          },
+                          icon: const Icon(Icons.add_photo_alternate_outlined, size: 17),
+                          label: const Text('Add More', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (docs.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: Center(
+                        child: Text(
+                          'No images attached yet.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: isDark ? AppColors.ink400 : AppColors.ink500,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.of(sheetCtx).size.height * 0.48,
+                      ),
+                      child: GridView.builder(
+                        shrinkWrap: true,
+                        itemCount: docs.length,
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                        ),
+                        itemBuilder: (_, idx) {
+                          final item = docs[idx];
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              GestureDetector(
+                                onTap: () => _showFullImagePreview(item),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Image.memory(item.bytes, fit: BoxFit.cover),
+                                ),
+                              ),
+                              Positioned(
+                                top: 4,
+                                right: 4,
+                                child: GestureDetector(
+                                  onTap: () async {
+                                    setState(() {
+                                      final updated = List<_UploadedDoc>.from(_docsFor(key))
+                                        ..removeAt(idx);
+                                      if (updated.isEmpty) {
+                                        _uploadedDocs.remove(key);
+                                      } else {
+                                        _uploadedDocs[key] = updated;
+                                      }
+                                    });
+                                    setSheetState(() {});
+                                    await _saveDraft();
+                                    HapticFeedback.lightImpact();
+                                  },
+                                  child: Container(
+                                    width: 22,
+                                    height: 22,
+                                    decoration: const BoxDecoration(
+                                      color: Colors.black87,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.close_rounded,
+                                      color: Colors.white,
+                                      size: 14,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _showPickOptions(String key, String title) {
@@ -708,7 +1057,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
                   child: const Icon(Icons.photo_library_outlined, color: AppColors.electricBlue),
                 ),
                 title: Text(
-                  'Choose from Photo Gallery',
+                  'Choose from Photo Gallery (Multiple)',
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 14,
@@ -867,7 +1216,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
                             const Divider(height: 16),
                             _buildConfirmationRow(
                               'Attached Docs',
-                              '${_uploadedDocs.length} verification file(s)',
+                              '$_totalUploadedFiles file(s) ($_completedDocCategories/${_docFields.length} docs)',
                               isDark: isDark,
                             ),
                             const Divider(height: 16),
@@ -999,6 +1348,16 @@ class _ApplyScreenState extends State<ApplyScreen> {
   }
 
   Future<void> _submit() async {
+    final missingDocs = _missingDocTitles;
+    if (missingDocs.isNotEmpty) {
+      setState(() {
+        _error =
+            'All verification documents are required (at least 1 image each). Missing: ${missingDocs.join(', ')}';
+        _currentStep = 1;
+      });
+      return;
+    }
+
     if (!_rentAgreed) {
       final parsed = double.tryParse(_customRentCtrl.text.trim());
       if (parsed == null || parsed <= 0) {
@@ -1065,12 +1424,15 @@ class _ApplyScreenState extends State<ApplyScreen> {
             .first,
       };
 
-      final Map<String, Map<String, dynamic>> docPayload = {};
+      final Map<String, List<Map<String, dynamic>>> docPayload = {};
       for (final entry in _uploadedDocs.entries) {
-        docPayload[entry.key] = {
-          'bytes': entry.value.bytes,
-          'filename': entry.value.filename,
-        };
+        if (entry.value.isEmpty) continue;
+        docPayload[entry.key] = entry.value
+            .map((d) => {
+                  'bytes': d.bytes,
+                  'filename': d.filename,
+                })
+            .toList();
       }
 
       final fullBusinessName = _businessCtrl.text.trim();
@@ -1834,7 +2196,8 @@ class _ApplyScreenState extends State<ApplyScreen> {
   }
 
   Widget _buildStepTwoDocuments(bool isDark) {
-    final attachedCount = _uploadedDocs.length;
+    final attachedCategories = _completedDocCategories;
+    final totalFiles = _totalUploadedFiles;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1882,7 +2245,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Attaching verification documents speeds up review.',
+                          'All ${_docFields.length} documents are required (at least 1 image each; multiple pages allowed).',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: isDark ? AppColors.ink400 : AppColors.ink500,
@@ -1894,12 +2257,14 @@ class _ApplyScreenState extends State<ApplyScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: attachedCount > 0
+                      color: attachedCategories > 0
                           ? (isDark ? const Color(0xFF1E3A8A).withValues(alpha: 0.4) : AppColors.accentSoft)
                           : (isDark ? AppColors.navySurface : AppColors.borderLight),
                       borderRadius: BorderRadius.circular(8),
@@ -1908,19 +2273,21 @@ class _ApplyScreenState extends State<ApplyScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          attachedCount > 0 ? Icons.check_circle : Icons.attach_file_rounded,
+                          attachedCategories == _docFields.length
+                              ? Icons.check_circle
+                              : Icons.attach_file_rounded,
                           size: 13,
-                          color: attachedCount > 0
+                          color: attachedCategories > 0
                               ? (isDark ? const Color(0xFF60A5FA) : AppColors.electricBlue)
                               : (isDark ? AppColors.ink400 : AppColors.ink500),
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          '$attachedCount of ${_docFields.length} Attached',
+                          '$attachedCategories of ${_docFields.length} Required • $totalFiles file${totalFiles == 1 ? '' : 's'}',
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
-                            color: attachedCount > 0
+                            color: attachedCategories > 0
                                 ? (isDark ? const Color(0xFF60A5FA) : AppColors.electricBlue)
                                 : (isDark ? Colors.white70 : AppColors.ink700),
                           ),
@@ -1928,8 +2295,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
                       ],
                     ),
                   ),
-                  if (attachedCount > 0) ...[
-                    const SizedBox(width: 8),
+                  if (totalFiles > 0)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
@@ -1956,13 +2322,48 @@ class _ApplyScreenState extends State<ApplyScreen> {
                         ],
                       ),
                     ),
-                  ],
                 ],
               ),
             ],
           ),
         ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 12),
+
+        if (attachedCategories < _docFields.length) ...[
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _importingLibraryDocs ? null : _importFromProfileLibrary,
+              icon: _importingLibraryDocs
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      Icons.folder_outlined,
+                      size: 17,
+                      color: isDark ? const Color(0xFF60A5FA) : AppColors.primary,
+                    ),
+              label: Text(
+                _importingLibraryDocs ? 'Loading Saved Docs...' : 'Load Saved Docs from My Documents',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? Colors.white : AppColors.ink900,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                backgroundColor: isDark ? AppColors.navyCard : AppColors.surface,
+                side: BorderSide(color: isDark ? AppColors.navyBorder : AppColors.border),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+        ] else
+          const SizedBox(height: 6),
 
         if (_error != null) ...[
           _buildErrorBox(_error!),
@@ -1975,8 +2376,9 @@ class _ApplyScreenState extends State<ApplyScreen> {
           final title = field['title'] as String;
           final subtitle = field['subtitle'] as String;
           final icon = field['icon'] as IconData;
-          final doc = _uploadedDocs[key];
-          final isUploaded = doc != null;
+          final docs = _docsFor(key);
+          final isUploaded = docs.isNotEmpty;
+          final isMissingError = !isUploaded && _error != null;
 
           return Container(
             margin: const EdgeInsets.only(bottom: 14),
@@ -1985,10 +2387,12 @@ class _ApplyScreenState extends State<ApplyScreen> {
               color: isDark ? AppColors.navyCard : AppColors.surface,
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                color: isUploaded
-                    ? AppColors.electricBlue.withValues(alpha: 0.6)
-                    : (isDark ? AppColors.navyBorder : AppColors.border),
-                width: isUploaded ? 1.5 : 1,
+                color: isMissingError
+                    ? AppColors.error
+                    : (isUploaded
+                        ? AppColors.electricBlue.withValues(alpha: 0.6)
+                        : (isDark ? AppColors.navyBorder : AppColors.border)),
+                width: (isUploaded || isMissingError) ? 1.5 : 1,
               ),
               boxShadow: [
                 BoxShadow(
@@ -2016,7 +2420,9 @@ class _ApplyScreenState extends State<ApplyScreen> {
                       ),
                       child: Icon(
                         isUploaded ? Icons.check_circle_rounded : icon,
-                        color: isUploaded ? AppColors.electricBlue : (isDark ? const Color(0xFF60A5FA) : AppColors.primary),
+                        color: isMissingError
+                            ? AppColors.error
+                            : (isUploaded ? AppColors.electricBlue : (isDark ? const Color(0xFF60A5FA) : AppColors.primary)),
                         size: 22,
                       ),
                     ),
@@ -2028,12 +2434,23 @@ class _ApplyScreenState extends State<ApplyScreen> {
                           Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  title,
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: isDark ? Colors.white : AppColors.ink900,
+                                child: RichText(
+                                  text: TextSpan(
+                                    text: title,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: isDark ? Colors.white : AppColors.ink900,
+                                    ),
+                                    children: const [
+                                      TextSpan(
+                                        text: ' *',
+                                        style: TextStyle(
+                                          color: AppColors.error,
+                                          fontWeight: FontWeight.w900,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
@@ -2050,7 +2467,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
                                       const Icon(Icons.check_rounded, color: AppColors.electricBlue, size: 12),
                                       const SizedBox(width: 3),
                                       Text(
-                                        'Attached',
+                                        '${docs.length} file${docs.length == 1 ? '' : 's'}',
                                         style: TextStyle(
                                           fontSize: 10.5,
                                           fontWeight: FontWeight.w800,
@@ -2058,6 +2475,15 @@ class _ApplyScreenState extends State<ApplyScreen> {
                                         ),
                                       ),
                                     ],
+                                  ),
+                                )
+                              else
+                                Text(
+                                  'Required',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: isMissingError ? AppColors.error : (isDark ? AppColors.ink400 : AppColors.ink500),
                                   ),
                                 ),
                             ],
@@ -2080,82 +2506,143 @@ class _ApplyScreenState extends State<ApplyScreen> {
 
                 if (isUploaded) ...[
                   Container(
+                    width: double.infinity,
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: isDark ? AppColors.navySurface : AppColors.bg,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: isDark ? AppColors.navyBorder : AppColors.border),
                     ),
-                    child: Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.memory(
-                            doc.bytes,
-                            width: 42,
-                            height: 42,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                doc.filename,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark ? Colors.white : AppColors.ink900,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          // Show up to 2 direct thumbnails
+                          for (int i = 0; i < (docs.length > 2 ? 2 : docs.length); i++) ...[
+                            Stack(
+                              children: [
+                                GestureDetector(
+                                  onTap: () => _showDocumentGallerySheet(key, title),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Image.memory(
+                                      docs[i].bytes,
+                                      width: 60,
+                                      height: 60,
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 2,
+                                  right: 2,
+                                  child: GestureDetector(
+                                    onTap: () async {
+                                      setState(() {
+                                        final updated = List<_UploadedDoc>.from(_docsFor(key))
+                                          ..removeAt(i);
+                                        if (updated.isEmpty) {
+                                          _uploadedDocs.remove(key);
+                                        } else {
+                                          _uploadedDocs[key] = updated;
+                                        }
+                                      });
+                                      await _saveDraft();
+                                      HapticFeedback.lightImpact();
+                                    },
+                                    child: Container(
+                                      width: 18,
+                                      height: 18,
+                                      decoration: const BoxDecoration(
+                                        color: Colors.black87,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Icon(
+                                        Icons.close_rounded,
+                                        color: Colors.white,
+                                        size: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+
+                          // Overflow tile (+N) when more than 2 images are attached
+                          if (docs.length > 2) ...[
+                            GestureDetector(
+                              onTap: () => _showDocumentGallerySheet(key, title),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: SizedBox(
+                                  width: 60,
+                                  height: 60,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      Image.memory(
+                                        docs[2].bytes,
+                                        fit: BoxFit.cover,
+                                      ),
+                                      Container(
+                                        color: Colors.black.withValues(alpha: 0.62),
+                                        alignment: Alignment.center,
+                                        child: Text(
+                                          '+${docs.length - 2}',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                              const SizedBox(height: 2),
-                              const Row(
-                                children: [
-                                  Icon(Icons.check_circle_rounded, color: AppColors.electricBlue, size: 12),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Ready to submit',
-                                    style: TextStyle(fontSize: 10.5, color: AppColors.electricBlue, fontWeight: FontWeight.w700),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () => _showPickOptions(key, title),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          child: Text(
-                            'Replace',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              color: isDark ? const Color(0xFF60A5FA) : AppColors.electricBlue,
                             ),
-                          ),
-                        ),
-                        IconButton(
-                          icon: Icon(
-                            Icons.close_rounded,
-                            color: isDark ? AppColors.ink300 : AppColors.ink500,
-                            size: 18,
-                          ),
-                          tooltip: 'Remove',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () async {
-                            setState(() => _uploadedDocs.remove(key));
-                            await _saveDraft();
-                            HapticFeedback.lightImpact();
-                          },
-                        ),
-                      ],
+                            const SizedBox(width: 8),
+                          ],
+
+                          // Add More tile
+                          if (docs.length < _maxDocsPerCategory)
+                            InkWell(
+                              onTap: () => _showPickOptions(key, title),
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                width: 60,
+                                height: 60,
+                                decoration: BoxDecoration(
+                                  color: isDark ? AppColors.navyCard : Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: isDark ? AppColors.navyBorder : AppColors.border,
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.add_rounded,
+                                      size: 20,
+                                      color: isDark ? const Color(0xFF60A5FA) : AppColors.electricBlue,
+                                    ),
+                                    Text(
+                                      'Add',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: isDark ? const Color(0xFF60A5FA) : AppColors.electricBlue,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ] else ...[
@@ -2179,7 +2666,11 @@ class _ApplyScreenState extends State<ApplyScreen> {
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         backgroundColor: isDark ? AppColors.navySurface : AppColors.bg,
-                        side: BorderSide(color: isDark ? AppColors.navyBorder : AppColors.border),
+                        side: BorderSide(
+                          color: isMissingError
+                              ? AppColors.error
+                              : (isDark ? AppColors.navyBorder : AppColors.border),
+                        ),
                         foregroundColor: isDark ? Colors.white : AppColors.primary,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
@@ -2215,7 +2706,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
         const SizedBox(height: 10),
         const Center(
           child: Text(
-            'You can proceed and attach missing documents later if needed.',
+            'All 4 verification documents require at least 1 image before continuing.',
             style: TextStyle(fontSize: 11.5, color: AppColors.ink400),
           ),
         ),
@@ -2986,7 +3477,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  '${_uploadedDocs.length} verification document(s) will be submitted with this application.',
+                  '$_totalUploadedFiles verification file(s) across $_completedDocCategories/${_docFields.length} documents will be submitted with this application.',
                   style: TextStyle(
                     fontSize: 12,
                     color: isDark ? AppColors.ink300 : AppColors.ink700,
