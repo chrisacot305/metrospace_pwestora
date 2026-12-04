@@ -37,6 +37,22 @@ final class ApplicationsController extends Controller
                     $apps->beginTransaction();
                     try {
                         $apps->setStatus($appId, 'approved');
+
+                        // Record Lessor's Mutual NDA agreement timestamp in checklist_negotiation['_nda']
+                        try {
+                            $negData = !empty($app['checklist_negotiation'])
+                                ? (is_string($app['checklist_negotiation']) ? json_decode($app['checklist_negotiation'], true) : $app['checklist_negotiation'])
+                                : [];
+                            if (!is_array($negData)) $negData = [];
+                            $ndaMeta = (isset($negData['_nda']) && is_array($negData['_nda'])) ? $negData['_nda'] : [];
+                            $ndaMeta['lessor_agreed'] = true;
+                            $ndaMeta['lessor_agreed_at'] = date('Y-m-d H:i:s');
+                            $negData['_nda'] = $ndaMeta;
+                            $this->pdo->prepare('UPDATE applications SET checklist_negotiation = ? WHERE id = ?')
+                                ->execute([json_encode($negData, JSON_UNESCAPED_UNICODE), $appId]);
+                        } catch (\Throwable $e) {
+                            error_log('Lessor NDA sign on approve skipped: ' . $e->getMessage());
+                        }
                         // Resolve target move-in from application preferred_move_in or checklist_negotiation metadata
                         $moveIn = !empty($app['preferred_move_in']) ? substr((string) $app['preferred_move_in'], 0, 10) : null;
                         if (!$moveIn && !empty($app['checklist_negotiation'])) {
@@ -106,6 +122,15 @@ final class ApplicationsController extends Controller
                                     . "Business Name: " . ($app['business_name'] ?? $app['tenant_name']) . "\n\n"
                                     . "Space turnover and occupancy commencement scheduled for {$formattedMoveIn} under approved commercial lease terms.";
                                 $msgRepo->add($threadId, 'lessor', $scheduleNotice, 'Move-In Schedule');
+
+                                // Post single Mutual NDA progress bubble upon Approve & Sign NDA
+                                $ndaDateStr = date('M j, Y \a\t g:i A');
+                                $ndaPropName = $app['property_name'] ?? 'Commercial Space';
+                                $ndaNotice = "MUTUAL NDA EXECUTED BY LESSOR\n\n"
+                                    . "Your lessor has digitally agreed to the Mutual Non-Disclosure Agreement (NDA) for {$ndaPropName} on {$ndaDateStr}. "
+                                    . "Your submitted verification documents and lease terms are protected under the NDA and RA 10173 (Data Privacy Act).\n\n"
+                                    . "Status: Digital NDA Copy · You can view your copy anytime under Profile > Non-Disclosure Agreement.";
+                                $msgRepo->upsertNotice($threadId, 'lessor', 'Mutual NDA Notice', $ndaNotice);
                             } catch (\Throwable $mErr) {
                                 error_log('Failed to post Move-In Schedule message: ' . $mErr->getMessage());
                             }

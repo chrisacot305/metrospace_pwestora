@@ -9,6 +9,11 @@
 <?php if ($error): ?>
   <div class="error-msg"><?= htmlspecialchars($error) ?></div>
 <?php endif; ?>
+<?php if (!empty($srfNotice)): ?>
+  <div style="background:var(--success-soft); color:var(--success); padding:12px 16px; border-radius:8px; margin-bottom:16px; font-weight:500;">
+    <?= htmlspecialchars($srfNotice) ?>
+  </div>
+<?php endif; ?>
 
 <div class="kpi-grid">
   <div class="card">
@@ -221,6 +226,127 @@
   <div id="tenant-pagination-bar" style="display:flex; justify-content:center; align-items:center; padding:12px 16px; border-top:1px solid var(--border); background:var(--surface);">
     <div id="tenant-page-controls" style="display:flex; gap:6px; align-items:center; justify-content:center;"></div>
   </div>
+  <?php endif; ?>
+</div>
+
+<!-- ======================= SECURITY REQUEST FORMS (SRF) ======================= -->
+<div id="srf-section" class="card" style="margin-top:20px; padding:0; overflow:hidden;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:14px 16px; border-bottom:1px solid var(--border);">
+    <div style="display:flex; align-items:center; gap:8px;">
+      <h3 style="margin:0; font-size:15px; color:var(--ink-900);">Security Request Forms (SRF)</h3>
+      <?php if (!empty($pendingSrfCount)): ?>
+        <span class="badge" style="background:var(--warning-soft); color:#9a6412; font-weight:700;">
+          <?= (int) $pendingSrfCount ?> Pending
+        </span>
+      <?php endif; ?>
+    </div>
+    <span style="font-size:12px; color:var(--ink-500);">Building security assistance, after-hours access, deliveries &amp; contractor permits</span>
+  </div>
+
+  <?php if (empty($srfRequests)): ?>
+    <div style="padding:22px 16px; text-align:center; color:var(--ink-500); font-size:13px;">
+      No Security Request Forms submitted by tenants yet.
+    </div>
+  <?php else: ?>
+    <div style="display:flex; flex-direction:column;">
+      <?php foreach ($srfRequests as $sr):
+        $srId = (int) $sr['id'];
+        $srTenantId = (int) $sr['tenant_id'];
+        $srRef = 'SRF-' . str_pad((string) $srId, 4, '0', STR_PAD_LEFT);
+        $srStatus = strtolower((string) ($sr['status'] ?? 'pending'));
+        $srSigned = trim((string) ($sr['signed_srf_path'] ?? ''));
+        $srBadgeStyle = $srStatus === 'approved'
+            ? 'background:var(--success-soft); color:var(--success);'
+            : ($srStatus === 'declined'
+                ? 'background:#fee2e2; color:#b91c1c;'
+                : 'background:var(--warning-soft); color:#9a6412;');
+        $srBadgeLabel = $srStatus === 'approved' ? 'Approved' : ($srStatus === 'declined' ? 'Declined' : 'Pending Approval');
+      ?>
+        <div style="padding:14px 16px; border-bottom:1px solid var(--border);">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+            <div>
+              <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+                <strong style="font-size:13.5px; color:var(--ink-900);"><?= htmlspecialchars($srRef) ?> · <?= htmlspecialchars((string) $sr['request_type']) ?></strong>
+                <span class="badge" style="<?= $srBadgeStyle ?> font-weight:700;"><?= $srBadgeLabel ?></span>
+                <?php if ($srSigned !== ''): ?>
+                  <span class="badge" style="background:var(--success-soft); color:var(--success); font-weight:600;">Signed SRF Copy on File</span>
+                <?php endif; ?>
+              </div>
+              <div style="font-size:12px; color:var(--ink-500); margin-top:4px;">
+                <strong><?= htmlspecialchars((string) ($sr['tenant_representative'] ?: ($sr['roster_tenant_name'] ?? 'Tenant'))) ?></strong>
+                <?php if (!empty($sr['business_name'])): ?> · <?= htmlspecialchars((string) $sr['business_name']) ?><?php endif; ?>
+                · <?= htmlspecialchars((string) ($sr['property_name'] ?: ($sr['roster_property_name'] ?? ''))) ?>
+                <?php if (!empty($sr['unit_label'])): ?> (Unit <?= htmlspecialchars((string) $sr['unit_label']) ?>)<?php endif; ?>
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <a href="/srf.php?tenant_id=<?= $srTenantId ?>&amp;srf_id=<?= $srId ?>" target="_blank"
+                 style="font-size:12px; color:var(--primary); font-weight:700; text-decoration:none;">
+                Print SRF ↗
+              </a>
+              <?php if ($srSigned !== ''): ?>
+                <a href="/<?= htmlspecialchars(ltrim($srSigned, '/')) ?>" target="_blank"
+                   style="font-size:12px; color:var(--success); font-weight:700; text-decoration:none;">
+                  View Signed Copy ↗
+                </a>
+              <?php endif; ?>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px 14px; margin-top:10px; padding:10px 12px; background:var(--bg); border-radius:8px; font-size:12px; color:var(--ink-800);">
+            <div><span style="color:var(--ink-500); display:block; font-size:11px;">Requested Date</span><strong><?= !empty($sr['requested_date']) ? date('M j, Y', strtotime((string) $sr['requested_date'])) : '—' ?></strong></div>
+            <div><span style="color:var(--ink-500); display:block; font-size:11px;">Time / Duration</span><?= htmlspecialchars((string) ($sr['time_duration'] ?: '—')) ?></div>
+            <div><span style="color:var(--ink-500); display:block; font-size:11px;">Location / Area</span><?= htmlspecialchars((string) ($sr['location_area'] ?: '—')) ?></div>
+            <div><span style="color:var(--ink-500); display:block; font-size:11px;">Security Personnel</span><?= $sr['personnel_count'] !== null ? (int) $sr['personnel_count'] : '—' ?></div>
+            <?php if (!empty($sr['contact_number']) || !empty($sr['email_address'])): ?>
+              <div><span style="color:var(--ink-500); display:block; font-size:11px;">Contact</span><?= htmlspecialchars(trim(((string) ($sr['contact_number'] ?? '')) . ' ' . ((string) ($sr['email_address'] ?? '')))) ?></div>
+            <?php endif; ?>
+            <?php if (!empty($sr['contractor_company'])): ?>
+              <div><span style="color:var(--ink-500); display:block; font-size:11px;">Contractor / Third-Party</span><?= htmlspecialchars((string) $sr['contractor_company']) ?></div>
+            <?php endif; ?>
+            <div style="grid-column:1/-1;"><span style="color:var(--ink-500); display:block; font-size:11px;">Purpose &amp; Description</span><?= nl2br(htmlspecialchars((string) $sr['purpose_description'])) ?></div>
+            <?php if (!empty($sr['visitors_instructions'])): ?>
+              <div style="grid-column:1/-1;"><span style="color:var(--ink-500); display:block; font-size:11px;">Personnel / Visitors &amp; Instructions</span><?= nl2br(htmlspecialchars((string) $sr['visitors_instructions'])) ?></div>
+            <?php endif; ?>
+            <?php if (!empty($sr['lessor_remarks'])): ?>
+              <div style="grid-column:1/-1; border-top:1px solid var(--border); padding-top:6px;"><span style="color:var(--ink-500); display:block; font-size:11px;">Property Management Remarks</span><strong><?= nl2br(htmlspecialchars((string) $sr['lessor_remarks'])) ?></strong></div>
+            <?php endif; ?>
+          </div>
+
+          <?php if ($srStatus === 'pending'): ?>
+            <form method="POST" action="/dashboard.php?page=tenants" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
+              <?= csrf_field() ?>
+              <input type="hidden" name="srf_id" value="<?= $srId ?>">
+              <input type="text" name="lessor_remarks" placeholder="Optional reference / remarks or approval instructions…"
+                     style="flex:1; min-width:220px; padding:7px 10px; border:1px solid var(--border); border-radius:8px; font:inherit; font-size:12.5px; background:#fff; color:var(--ink-900);">
+              <button type="submit" name="action" value="approve_srf" class="btn btn-primary" style="width:auto; padding:7px 14px; font-size:12px;">
+                Approve SRF
+              </button>
+              <button type="submit" name="action" value="decline_srf" class="btn" style="width:auto; padding:7px 14px; font-size:12px; background:#fff5f5; color:var(--error); border:1px solid #fecaca;">
+                Decline
+              </button>
+            </form>
+          <?php elseif ($srStatus === 'approved'): ?>
+            <form method="POST" action="/dashboard.php?page=tenants" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="upload_signed_srf">
+              <input type="hidden" name="srf_id" value="<?= $srId ?>">
+              <label style="display:inline-flex; align-items:center; gap:8px; padding:6px 10px; border:1.5px dashed var(--border); border-radius:8px; background:var(--bg); cursor:pointer; font-size:12px; color:var(--ink-800); flex:1; min-width:220px;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span id="srf-file-lbl-<?= $srId ?>" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                  <?= $srSigned !== '' ? 'Optional: choose new signed/stamped SRF copy to replace…' : 'Optional: upload signed / stamped SRF copy (PDF, JPG, PNG)…' ?>
+                </span>
+                <input type="file" name="signed_srf_file" accept=".pdf,.jpg,.jpeg,.png" required style="position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;"
+                       onchange="document.getElementById('srf-file-lbl-<?= $srId ?>').textContent = (this.files && this.files[0]) ? this.files[0].name : 'Choose signed SRF file…';">
+              </label>
+              <button type="submit" class="btn btn-primary" style="width:auto; padding:7px 14px; font-size:12px;">
+                <?= $srSigned !== '' ? 'Replace Signed SRF' : 'Upload Signed SRF' ?>
+              </button>
+            </form>
+          <?php endif; ?>
+        </div>
+      <?php endforeach; ?>
+    </div>
   <?php endif; ?>
 </div>
 

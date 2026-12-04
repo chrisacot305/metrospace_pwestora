@@ -10,6 +10,7 @@ use App\Models\MessageModel;
 use App\Models\NotifyModel;
 use App\Models\TenantModel;
 use App\Services\ContractService;
+use App\Services\SrfService;
 
 /**
  * Lessor → Tenant Contract — shown as a MODAL on the Contracts page:
@@ -58,15 +59,216 @@ final class ContractController extends Controller
             'discarded' => 'Draft discarded. The tenant is back on the standard contract.',
             'notarized' => 'Official / Notarized contract uploaded. Status is now Official / Notarized and the tenant has been notified.',
             'notarized_removed' => 'Notarized contract file removed. Status reverted to Temporary / Unofficial.',
+            'nda_signed' => 'You have digitally agreed to the Mutual Non-Disclosure Agreement (NDA). The tenant has been notified.',
+            'nda_uploaded' => 'Signed NDA Copy uploaded. Status is now Signed NDA Copy on File and the tenant has been notified.',
+            'srf_approved' => 'Security Request Form approved. The tenant has been notified.',
+            'srf_declined' => 'Security Request Form declined. The tenant has been notified.',
+            'srf_uploaded' => 'Signed SRF Copy uploaded. The tenant can now view and download it in the app.',
             default     => '',
         };
 
         $contract = $contracts->findForLessor($tenantId, $lessorId);
         $myTemplates = $templates->listForLessor($lessorId);
 
+        // Load Mutual NDA metadata from linked application
+        $ndaMeta = [];
+        $linkedAppId = (int) ($lease['application_id'] ?? 0);
+        if ($linkedAppId > 0) {
+            try {
+                $st = $this->pdo->prepare('SELECT checklist_negotiation FROM applications WHERE id = ?');
+                $st->execute([$linkedAppId]);
+                $rawNeg = $st->fetchColumn();
+                $decNeg = is_string($rawNeg) ? json_decode($rawNeg, true) : null;
+                if (is_array($decNeg) && isset($decNeg['_nda']) && is_array($decNeg['_nda'])) {
+                    $ndaMeta = $decNeg['_nda'];
+                }
+            } catch (\Throwable $e) {}
+        }
+
         if ($this->isPost()) {
             Csrf::check();
             $action = (string) ($_POST['action'] ?? '');
+
+            // --------------------------------- Security Request Form (SRF) actions
+            if (in_array($action, ['approve_srf', 'decline_srf', 'upload_signed_srf'], true)) {
+                $srfId = (int) ($_POST['srf_id'] ?? 0);
+                if ($action === 'approve_srf' || $action === 'decline_srf') {
+                    $decision = $action === 'approve_srf' ? 'approved' : 'declined';
+                    $remarks = (string) ($_POST['lessor_remarks'] ?? '');
+                    $res = SrfService::review($this->pdo, $srfId, $lessorId, $decision, $remarks);
+                    if ($res['ok']) {
+                        $this->redirect($base . '&msg=' . ($decision === 'approved' ? 'srf_approved' : 'srf_declined'));
+                    }
+                    $error = $res['error'];
+                } elseif ($action === 'upload_signed_srf') {
+                    $res = SrfService::uploadSignedCopy($this->pdo, $srfId, $lessorId, $_FILES['signed_srf_file'] ?? []);
+                    if ($res['ok']) {
+                        $this->redirect($base . '&msg=srf_uploaded');
+                    }
+                    $error = $res['error'];
+                }
+            }
+
+            // --------------------------------- lessor digital Mutual NDA agreement
+            if ($action === 'sign_nda_lessor') {
+                $nowStr = date('Y-m-d H:i:s');
+                $ndaMeta['lessor_agreed'] = true;
+                $ndaMeta['lessor_agreed_at'] = $nowStr;
+                if ($linkedAppId > 0) {
+                    try {
+                        $st = $this->pdo->prepare('SELECT checklist_negotiation FROM applications WHERE id = ?');
+                        $st->execute([$linkedAppId]);
+                        $rawNeg = $st->fetchColumn();
+                        $decNeg = is_string($rawNeg) ? json_decode($rawNeg, true) : [];
+                        if (!is_array($decNeg)) $decNeg = [];
+                        $decNeg['_nda'] = $ndaMeta;
+                        $this->pdo->prepare('UPDATE applications SET checklist_negotiation = ? WHERE id = ?')
+                            ->execute([json_encode($decNeg, JSON_UNESCAPED_UNICODE), $linkedAppId]);
+                    } catch (\Throwable $e) {
+                        error_log('ContractController sign_nda_lessor update failed: ' . $e->getMessage());
+                    }
+                }
+                $propName = $lease['property_name'] ?? 'Commercial Space';
+                $dateStr  = date('M j, Y \a\t g:i A');
+                try {
+                    $messages = new MessageModel($this->pdo);
+                    $threadId = $messages->findOrCreateThread($lessorId, $tenantId);
+                    $msgBody  = "MUTUAL NDA EXECUTED BY LESSOR\n\n"
+                        . "Your lessor has digitally agreed to the Mutual Non-Disclosure Agreement (NDA) for {$propName} on {$dateStr}. "
+                        . "Your submitted verification documents and lease terms are protected under the NDA and RA 10173 (Data Privacy Act).\n\n"
+                        . "Status: Digital NDA Copy · You can view your copy anytime under Profile > Non-Disclosure Agreement.";
+                    $messages->upsertNotice($threadId, 'lessor', 'Mutual NDA Notice', $msgBody);
+                    $lesseeId = (int) ($lease['lessee_id'] ?? 0);
+                    if ($lesseeId > 0) {
+                        $notify = new NotifyModel($this->pdo);
+                        $nid = $notify->logNotification(
+                            $lessorId,
+                            'tenant',
+                            'Mutual NDA Signed by Lessor',
+                            "Your lessor digitally agreed to the Mutual NDA for {$propName} on {$dateStr}."
+                        );
+                        $notify->addRecipients($nid, [$lesseeId]);
+                    }
+                } catch (\Throwable $e) {
+                    error_log('Lessor NDA notify failed: ' . $e->getMessage());
+                }
+                audit_log($this->pdo, $lessorId, 'Lessor digitally signed Mutual NDA', $lease['tenant_name']);
+                $this->redirect($base . '&msg=nda_signed');
+            }
+
+            // --------------------------------- upload / replace signed NDA copy (stored on tenants like notarized_contract_path)
+            if ($action === 'upload_signed_nda') {
+                // Ensure signed_nda_path column exists on tenants (mirrors notarized_contract_path)
+                try {
+                    $this->pdo->exec("ALTER TABLE `tenants` ADD COLUMN `signed_nda_path` VARCHAR(255) NULL");
+                } catch (\Throwable $e) {}
+
+                $existingPath = trim((string) ($lease['signed_nda_path'] ?? $ndaMeta['signed_file_path'] ?? ''));
+                $hadPrevious  = $existingPath !== '';
+                $oldRelPath   = $existingPath;
+                $uploadedPath = null;
+
+                if (empty($_FILES['signed_nda_file']['name']) || ($_FILES['signed_nda_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                    $error = 'Please choose a PDF, JPG, or PNG file to upload the Signed NDA Copy.';
+                } else {
+                    $tmpName = $_FILES['signed_nda_file']['tmp_name'];
+                    $ext = strtolower(pathinfo((string) $_FILES['signed_nda_file']['name'], PATHINFO_EXTENSION));
+                    if (!in_array($ext, ['pdf', 'jpg', 'jpeg', 'png'], true)) {
+                        $error = 'Invalid file type. Please upload a PDF, JPG, or PNG file.';
+                    } else {
+                        $uploadDir = dirname(__DIR__, 3) . '/uploads/contracts';
+                        if (!is_dir($uploadDir)) {
+                            @mkdir($uploadDir, 0755, true);
+                        }
+                        $filename = 'nda_' . $tenantId . '_' . time() . '.' . $ext;
+                        $dest = $uploadDir . '/' . $filename;
+                        if (@move_uploaded_file($tmpName, $dest)) {
+                            $uploadedPath = 'uploads/contracts/' . $filename;
+                        } else {
+                            $error = 'Failed to save Signed NDA Copy. Please check folder permissions.';
+                        }
+                    }
+                }
+
+                if ($error === '' && $uploadedPath !== null) {
+                    $nowStr = date('Y-m-d H:i:s');
+
+                    // Save directly on tenants.signed_nda_path (exact same pattern as tenants.notarized_contract_path)
+                    try {
+                        $this->pdo->prepare("UPDATE tenants SET signed_nda_path = ? WHERE id = ?")
+                            ->execute([$uploadedPath, $tenantId]);
+                    } catch (\Throwable $e) {
+                        error_log('tenants.signed_nda_path update failed: ' . $e->getMessage());
+                    }
+
+                    $ndaMeta['lessor_agreed'] = true;
+                    if (empty($ndaMeta['lessor_agreed_at'])) {
+                        $ndaMeta['lessor_agreed_at'] = $nowStr;
+                    }
+                    $ndaMeta['signed_file_path'] = $uploadedPath;
+                    $ndaMeta['signed_uploaded_at'] = $nowStr;
+
+                    if ($linkedAppId > 0) {
+                        try {
+                            $st = $this->pdo->prepare('SELECT checklist_negotiation FROM applications WHERE id = ?');
+                            $st->execute([$linkedAppId]);
+                            $rawNeg = $st->fetchColumn();
+                            $decNeg = is_string($rawNeg) ? json_decode($rawNeg, true) : [];
+                            if (!is_array($decNeg)) $decNeg = [];
+                            $decNeg['_nda'] = $ndaMeta;
+                            $this->pdo->prepare('UPDATE applications SET checklist_negotiation = ? WHERE id = ?')
+                                ->execute([json_encode($decNeg, JSON_UNESCAPED_UNICODE), $linkedAppId]);
+                        } catch (\Throwable $e) {
+                            error_log('upload_signed_nda app metadata update failed: ' . $e->getMessage());
+                        }
+                    }
+
+                    if ($oldRelPath !== '' && $oldRelPath !== $uploadedPath) {
+                        $oldAbs = dirname(__DIR__, 3) . '/' . ltrim($oldRelPath, '/');
+                        if (is_file($oldAbs)) {
+                            @unlink($oldAbs);
+                        }
+                    }
+
+                    $propName = $lease['property_name'] ?? 'Commercial Space';
+                    $dateStr  = date('M j, Y \a\t g:i A');
+                    $verb     = $hadPrevious ? 'uploaded an updated' : 'uploaded the';
+                    try {
+                        $messages = new MessageModel($this->pdo);
+                        $threadId = $messages->findOrCreateThread($lessorId, $tenantId);
+                        $msgBody  = "SIGNED NDA COPY ON FILE\n\n"
+                            . "Your lessor has {$verb} Signed NDA Copy for {$propName} on {$dateStr}.\n\n"
+                            . "Status: Signed NDA Copy on File · You can view or download your copy anytime under Profile > Non-Disclosure Agreement.";
+                        $messages->upsertNotice($threadId, 'lessor', 'Mutual NDA Notice', $msgBody);
+                        $lesseeId = (int) ($lease['lessee_id'] ?? 0);
+                        if ($lesseeId > 0) {
+                            $notify = new NotifyModel($this->pdo);
+                            $nid = $notify->logNotification(
+                                $lessorId,
+                                'tenant',
+                                $hadPrevious ? 'Signed NDA Copy Updated' : 'Signed NDA Copy on File',
+                                "Your lessor {$verb} Signed NDA Copy for {$propName} on {$dateStr}."
+                            );
+                            $notify->addRecipients($nid, [$lesseeId]);
+                        }
+                    } catch (\Throwable $e) {
+                        error_log('upload_signed_nda notify failed: ' . $e->getMessage());
+                    }
+
+                    audit_log(
+                        $this->pdo,
+                        $lessorId,
+                        $hadPrevious ? 'Replaced Signed NDA Copy' : 'Uploaded Signed NDA Copy',
+                        $lease['tenant_name']
+                    );
+                    $this->redirect($base . '&msg=nda_uploaded');
+                }
+            }
+
+            if ($action === 'remove_signed_nda') {
+                // Tenant safety safeguard: once a Signed NDA Copy is on file, it cannot be removed to blank—only replaced.
+                $error = 'For tenant safety, a Signed NDA Copy on File cannot be removed to blank. Please upload a replacement Signed NDA Copy instead.';
+            }
 
             // --------------------------------- automatic notarized upload / replace / remove
             if ($action === 'remove_notarized') {
@@ -376,6 +578,8 @@ final class ContractController extends Controller
             $o = ContractService::origin($c);
             if (isset($originCounts[$o])) $originCounts[$o]++;
         }
+
+        $tenantSrfs = SrfService::listForTenant($this->pdo, $tenantId, $lessorId);
 
         unset($tenants, $contracts, $templates);
         return $this->view('lessor/contract', get_defined_vars());

@@ -41,6 +41,33 @@ final class MessageRepository extends Repository
         );
     }
 
+    /**
+     * Update an existing progress bubble in-place (matched by body LIKE pattern, or notice_type when $likePattern is null),
+     * or insert a new one if none exists yet.
+     */
+    public function upsertNotice(int $threadId, string $sender, string $noticeType, string $body, ?string $likePattern = null): void
+    {
+        if ($likePattern !== null) {
+            $existingId = $this->fetchValue(
+                'SELECT id FROM messages WHERE thread_id = ? AND body LIKE ? ORDER BY id DESC LIMIT 1',
+                [$threadId, $likePattern]
+            );
+        } else {
+            $existingId = $this->fetchValue(
+                'SELECT id FROM messages WHERE thread_id = ? AND notice_type = ? ORDER BY id DESC LIMIT 1',
+                [$threadId, $noticeType]
+            );
+        }
+        if ($existingId !== false && (int) $existingId > 0) {
+            $this->execute(
+                'UPDATE messages SET sender = ?, notice_type = ?, body = ?, sent_at = NOW() WHERE id = ?',
+                [$sender, $noticeType, $body, (int) $existingId]
+            );
+            return;
+        }
+        $this->add($threadId, $sender, $body, $noticeType);
+    }
+
     /** Oldest first, like the web chat view. */
     public function listForThread(int $threadId): array
     {

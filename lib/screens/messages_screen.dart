@@ -7,6 +7,8 @@ import 'violation_notice_sheet.dart';
 import 'violations_screen.dart';
 import 'ticket_detail_screen.dart';
 import 'lease_contract_screen.dart';
+import 'nda_screen.dart';
+import 'srf_screen.dart';
 import 'schedule_screen.dart';
 
 class MessagesScreen extends StatefulWidget {
@@ -34,6 +36,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
   String _lessorName = 'Building Management';
   List<Map<String, dynamic>> _messages = [];
   List<dynamic> _tickets = [];
+  List<Map<String, dynamic>> _srfRequests = [];
+  Map<String, dynamic>? _contractInfo;
   Timer? _pollingTimer;
   bool _hasText = false;
   final Set<int> _expandedMessageIndices = {};
@@ -118,6 +122,22 @@ class _MessagesScreenState extends State<MessagesScreen> {
       try {
         final t = await ApiService.fetchTickets(tenantId: tid);
         _tickets = t;
+      } catch (_) {}
+
+      // Fetch SRFs & NDA/contract metadata to link live progress into SRF & NDA bubbles
+      try {
+        final srfRes = await ApiService.fetchSecurityRequests(tenantId: tid);
+        final rawSrfs = (srfRes['requests'] as List<dynamic>?) ?? [];
+        _srfRequests = rawSrfs
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      } catch (_) {}
+      try {
+        final cRes = await ApiService.fetchContractView(tenantId: tid);
+        if (cRes['contract'] is Map) {
+          _contractInfo = Map<String, dynamic>.from(cRes['contract'] as Map);
+        }
       } catch (_) {}
 
       // Fetch violations for this specific tenant/building so they appear in chat
@@ -353,6 +373,21 @@ class _MessagesScreenState extends State<MessagesScreen> {
         body.contains('Target Move-In Date:');
   }
 
+  bool _isSrfMessage(String body, String? noticeType) {
+    if (noticeType == 'Security Request Notice') return true;
+    return body.contains('SECURITY REQUEST FORM') ||
+        body.contains('SECURITY REQUEST UPDATED') ||
+        body.contains('SECURITY REQUEST APPROVED') ||
+        body.contains('SECURITY REQUEST DECLINED') ||
+        body.contains('SIGNED SRF COPY ON FILE');
+  }
+
+  bool _isNdaMessage(String body, String? noticeType) {
+    if (noticeType == 'Mutual NDA Notice') return true;
+    return body.contains('MUTUAL NDA EXECUTED') ||
+        body.contains('SIGNED NDA COPY ON FILE');
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -497,6 +532,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                     _isReceiptMessage(body, noticeType);
                                 final isMoveInSchedule =
                                     _isMoveInScheduleMessage(body, noticeType);
+                                final isSrf = _isSrfMessage(body, noticeType);
+                                final isNda = _isNdaMessage(body, noticeType);
 
                                 Widget bubbleContent;
                                 if (isReceipt) {
@@ -516,6 +553,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                   bubbleContent =
                                       _buildSpecialMoveInScheduleBubble(
                                           body, isMe);
+                                } else if (isSrf) {
+                                  bubbleContent =
+                                      _buildSpecialSrfBubble(body, isMe);
+                                } else if (isNda) {
+                                  bubbleContent =
+                                      _buildSpecialNdaBubble(body, isMe);
                                 } else {
                                   bubbleContent =
                                       _buildStandardMessageBubble(body, isMe, noticeType: noticeType);
@@ -2379,6 +2422,658 @@ class _MessagesScreenState extends State<MessagesScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  // ================= SPECIAL LIVE-PROGRESS SRF BUBBLE =================
+  Widget _buildSpecialSrfBubble(String body, bool isMe) {
+    // Match live SRF record by SRF-XXXX reference so progress updates in-place
+    String srfRef = '';
+    final refMatch = RegExp(r'SRF-\d+').firstMatch(body);
+    if (refMatch != null) {
+      srfRef = refMatch.group(0) ?? '';
+    }
+
+    Map<String, dynamic>? liveSrf;
+    if (srfRef.isNotEmpty && _srfRequests.isNotEmpty) {
+      for (final s in _srfRequests) {
+        if ((s['srf_ref'] ?? '').toString() == srfRef) {
+          liveSrf = s;
+          break;
+        }
+      }
+    }
+    liveSrf ??= _srfRequests.isNotEmpty ? _srfRequests.first : null;
+
+    String status = (liveSrf?['status'] ?? '').toString().toLowerCase();
+    if (status.isEmpty) {
+      final upper = body.toUpperCase();
+      if (upper.contains('DECLINED')) {
+        status = 'declined';
+      } else if (upper.contains('APPROVED') || upper.contains('SIGNED SRF COPY')) {
+        status = 'approved';
+      } else {
+        status = 'pending';
+      }
+    }
+
+    final bool hasSignedCopy = liveSrf != null
+        ? (liveSrf['has_signed_srf'] == true ||
+            (liveSrf['signed_srf_url']?.toString().trim().isNotEmpty ?? false))
+        : body.toUpperCase().contains('SIGNED SRF COPY');
+    final bool isApproved = status == 'approved';
+    final bool isDeclined = status == 'declined';
+
+    final String requestType = (liveSrf?['request_type'] ?? '').toString().trim().isNotEmpty
+        ? liveSrf!['request_type'].toString().trim()
+        : 'Security Request Form';
+    final String purpose = (liveSrf?['purpose_description'] ?? '').toString().trim().isNotEmpty
+        ? liveSrf!['purpose_description'].toString().trim()
+        : body;
+    final String reqDateRaw = (liveSrf?['requested_date'] ?? '').toString().trim();
+    final String timeDur = (liveSrf?['time_duration'] ?? '').toString().trim();
+    final String remarks = (liveSrf?['lessor_remarks'] ?? '').toString().trim();
+    if (srfRef.isEmpty && liveSrf?['srf_ref'] != null) {
+      srfRef = liveSrf!['srf_ref'].toString();
+    }
+
+    final Color primaryColor = isDeclined
+        ? const Color(0xFFDC2626)
+        : (hasSignedCopy
+            ? const Color(0xFF10B981)
+            : (isApproved ? const Color(0xFF1E6BFF) : AppColors.midnightNavy));
+    final Color headerBgColor = isDeclined
+        ? const Color(0xFFFEF2F2)
+        : (hasSignedCopy
+            ? const Color(0xFFECFDF5)
+            : (isApproved ? const Color(0xFFEFF6FF) : const Color(0xFFF1F5F9)));
+    final Color borderColor = isDeclined
+        ? const Color(0xFFFECACA)
+        : (hasSignedCopy
+            ? const Color(0xFFA7F3D0)
+            : (isApproved ? const Color(0xFFBFDBFE) : const Color(0xFFCBD5E1)));
+    final Color badgeBg = isDeclined
+        ? const Color(0xFFDC2626)
+        : (hasSignedCopy
+            ? const Color(0xFF10B981)
+            : (isApproved ? const Color(0xFF2563EB) : AppColors.midnightNavy));
+
+    final String headerTitle = isDeclined
+        ? 'Security Request • Declined'
+        : (hasSignedCopy
+            ? 'Security Request • Signed Copy on File'
+            : (isApproved
+                ? 'Security Request • Approved'
+                : 'Security Request • Pending Review'));
+    final String statusPillText = isDeclined
+        ? 'Declined'
+        : (hasSignedCopy
+            ? 'Signed Copy'
+            : (isApproved ? 'Approved' : 'Pending'));
+    final IconData headerIcon = isDeclined
+        ? Icons.cancel_rounded
+        : (hasSignedCopy
+            ? Icons.verified_rounded
+            : (isApproved ? Icons.check_rounded : Icons.security_rounded));
+
+    final int completedStep = isDeclined ? 1 : (hasSignedCopy ? 3 : (isApproved ? 2 : 1));
+    final List<String> stepLabels = isDeclined
+        ? ['Submitted', 'Declined']
+        : ['Submitted', 'Approved', 'Signed Copy'];
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(maxWidth: 420),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: borderColor, width: 1.2),
+            boxShadow: [
+              BoxShadow(
+                color: primaryColor.withValues(alpha: 0.08),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Top Banner
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: headerBgColor,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(19),
+                    topRight: Radius.circular(19),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(color: badgeBg, shape: BoxShape.circle),
+                      child: Icon(headerIcon, color: Colors.white, size: 14),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        headerTitle,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: primaryColor,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        statusPillText,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Card Body
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(Icons.shield_outlined, size: 18, color: primaryColor),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Security Service Type',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                requestType,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0B1B3D),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Inline Live Progress Steps inside the same bubble
+                    _buildBubbleProgressSteps(
+                      steps: stepLabels,
+                      completedCount: isDeclined ? 2 : completedStep,
+                      activeColor: primaryColor,
+                    ),
+                    const SizedBox(height: 12),
+
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Request Details & Scope',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF334155),
+                                ),
+                              ),
+                              if (srfRef.isNotEmpty)
+                                Text(
+                                  srfRef,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            purpose,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Color(0xFF64748B),
+                              height: 1.4,
+                            ),
+                          ),
+                          if (remarks.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Remarks: $remarks',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: primaryColor,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 14),
+                    const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                    const SizedBox(height: 10),
+
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Row(
+                            children: [
+                              Icon(Icons.calendar_month_rounded, size: 14, color: primaryColor),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  reqDateRaw.isNotEmpty
+                                      ? '$reqDateRaw${timeDur.isNotEmpty ? ' · $timeDur' : ''}'
+                                      : 'Pending schedule',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF475569),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => SrfScreen(
+                                  lease: widget.lease ?? {'tenant_id': _currentTenantId},
+                                ),
+                              ),
+                            );
+                            if (mounted) _loadData(silent: true);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: primaryColor,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Row(
+                              children: [
+                                Text(
+                                  'View SRF',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                SizedBox(width: 4),
+                                Icon(Icons.arrow_forward_rounded, size: 13, color: Colors.white),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ================= SPECIAL LIVE-PROGRESS MUTUAL NDA BUBBLE =================
+  Widget _buildSpecialNdaBubble(String body, bool isMe) {
+    final ndaMap = (_contractInfo?['nda'] is Map)
+        ? Map<String, dynamic>.from(_contractInfo!['nda'] as Map)
+        : <String, dynamic>{};
+
+    final String signedUrl = (_contractInfo?['signed_nda_url'] ??
+            ndaMap['signed_nda_url'] ??
+            '')
+        .toString()
+        .trim();
+    final bool hasSignedCopy = _contractInfo?['has_signed_nda'] == true ||
+        signedUrl.isNotEmpty ||
+        body.toUpperCase().contains('SIGNED NDA COPY ON FILE');
+    final bool lessorAgreed = hasSignedCopy ||
+        ndaMap['lessor_agreed'] == true ||
+        body.toUpperCase().contains('EXECUTED BY LESSOR');
+
+    final String propName = (_contractInfo?['property_name'] ??
+            widget.lease?['property_name'] ??
+            'Commercial Property')
+        .toString();
+
+    final Color primaryColor = hasSignedCopy
+        ? const Color(0xFF10B981)
+        : (lessorAgreed ? const Color(0xFF1E6BFF) : AppColors.midnightNavy);
+    final Color headerBgColor = hasSignedCopy
+        ? const Color(0xFFECFDF5)
+        : (lessorAgreed ? const Color(0xFFEFF6FF) : const Color(0xFFF1F5F9));
+    final Color borderColor = hasSignedCopy
+        ? const Color(0xFFA7F3D0)
+        : (lessorAgreed ? const Color(0xFFBFDBFE) : const Color(0xFFCBD5E1));
+    final Color badgeBg = hasSignedCopy
+        ? const Color(0xFF10B981)
+        : (lessorAgreed ? const Color(0xFF2563EB) : AppColors.midnightNavy);
+
+    final String headerTitle = hasSignedCopy
+        ? 'Mutual NDA • Signed NDA Copy on File'
+        : (lessorAgreed
+            ? 'Mutual NDA • Digital NDA Copy'
+            : 'Mutual NDA • Pending Lessor');
+    final String statusPillText = hasSignedCopy
+        ? 'On File'
+        : (lessorAgreed ? 'Digital Copy' : 'Pending');
+    final IconData headerIcon = hasSignedCopy
+        ? Icons.verified_rounded
+        : (lessorAgreed ? Icons.verified_user_rounded : Icons.schedule_rounded);
+
+    final int completedStep = hasSignedCopy ? 3 : (lessorAgreed ? 2 : 1);
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(maxWidth: 420),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: borderColor, width: 1.2),
+            boxShadow: [
+              BoxShadow(
+                color: primaryColor.withValues(alpha: 0.08),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Top Banner
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: headerBgColor,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(19),
+                    topRight: Radius.circular(19),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(color: badgeBg, shape: BoxShape.circle),
+                      child: Icon(headerIcon, color: Colors.white, size: 14),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        headerTitle,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: primaryColor,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        statusPillText,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Card Body
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(Icons.lock_outline_rounded, size: 18, color: primaryColor),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Non-Disclosure Agreement (RA 10173)',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                propName,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0B1B3D),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Inline Live Progress Steps inside the same bubble
+                    _buildBubbleProgressSteps(
+                      steps: const ['Lessee Agreed', 'Lessor Agreed', 'Signed Copy'],
+                      completedCount: completedStep,
+                      activeColor: primaryColor,
+                    ),
+                    const SizedBox(height: 12),
+
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Text(
+                        hasSignedCopy
+                            ? 'Your lessor has uploaded the Signed NDA Copy on File. Your verification documents and commercial lease terms remain protected under the Mutual NDA and RA 10173.'
+                            : 'Digitally approved via Pwestora. Your verification documents and commercial lease terms are protected under the Mutual NDA and RA 10173 (Data Privacy Act).',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Color(0xFF475569),
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 14),
+                    const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                    const SizedBox(height: 10),
+
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.verified_user_outlined, size: 14, color: primaryColor),
+                            const SizedBox(width: 5),
+                            Text(
+                              hasSignedCopy ? 'Signed NDA Copy' : 'Digital NDA Copy',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF475569),
+                              ),
+                            ),
+                          ],
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => NdaScreen(
+                                  lease: widget.lease ?? {'tenant_id': _currentTenantId},
+                                ),
+                              ),
+                            );
+                            if (mounted) _loadData(silent: true);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: primaryColor,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Row(
+                              children: [
+                                Text(
+                                  'View NDA',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                SizedBox(width: 4),
+                                Icon(Icons.arrow_forward_rounded, size: 13, color: Colors.white),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBubbleProgressSteps({
+    required List<String> steps,
+    required int completedCount,
+    required Color activeColor,
+  }) {
+    return Row(
+      children: [
+        for (int i = 0; i < steps.length; i++) ...[
+          Expanded(
+            child: Column(
+              children: [
+                Container(
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: i < completedCount ? activeColor : const Color(0xFFE2E8F0),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  steps[i],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: i < completedCount ? FontWeight.w800 : FontWeight.w600,
+                    color: i < completedCount ? activeColor : const Color(0xFF94A3B8),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (i < steps.length - 1) const SizedBox(width: 6),
+        ],
+      ],
     );
   }
 

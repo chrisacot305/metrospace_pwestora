@@ -75,15 +75,66 @@ if ($c['source'] === 'custom' && $c['status'] === ContractService::STATUS_FINALI
     } catch (\Throwable $e) {}
 }
 
+// Load Mutual NDA metadata from linked application (if present) and tenants.signed_nda_path
+$ndaPayload = [
+    'agreed'                 => false,
+    'agreed_at'              => null,
+    'lessor_agreed'          => false,
+    'lessor_agreed_at'       => null,
+    'lessor_address'         => $lease['property_address'] ?? '',
+    'lessee_address'         => '',
+    'place_of_signing'       => '',
+    'post_lease_term'        => 'three (3) years',
+    'signed_nda_url'         => null,
+    'signed_nda_uploaded_at' => null,
+];
+$linkedAppId = (int) ($lease['application_id'] ?? 0);
+if ($linkedAppId > 0) {
+    try {
+        $st = $pdo->prepare('SELECT checklist_negotiation FROM applications WHERE id = ?');
+        $st->execute([$linkedAppId]);
+        $rawNeg = $st->fetchColumn();
+        $decNeg = is_string($rawNeg) ? json_decode($rawNeg, true) : null;
+        if (is_array($decNeg) && isset($decNeg['_nda']) && is_array($decNeg['_nda'])) {
+            $m = $decNeg['_nda'];
+            $ndaPayload['agreed']           = !empty($m['agreed']);
+            $ndaPayload['agreed_at']        = $m['agreed_at'] ?? null;
+            $ndaPayload['lessor_agreed']    = !empty($m['lessor_agreed']);
+            $ndaPayload['lessor_agreed_at'] = $m['lessor_agreed_at'] ?? null;
+            $ndaPayload['lessee_address']   = (string) ($m['lessee_address'] ?? '');
+            $ndaPayload['place_of_signing'] = (string) ($m['place_of_signing'] ?? '');
+            $ndaPayload['post_lease_term']  = (string) ($m['post_lease_term'] ?? 'three (3) years');
+            if (!empty($m['lessor_address'])) {
+                $ndaPayload['lessor_address'] = (string) $m['lessor_address'];
+            }
+            if (!empty($m['signed_file_path'])) {
+                $ndaPayload['signed_nda_url'] = \Api\Support\AppConfig::publicUrl((string) $m['signed_file_path']);
+            }
+            if (!empty($m['signed_uploaded_at']) || !empty($m['signed_file_uploaded_at'])) {
+                $ndaPayload['signed_nda_uploaded_at'] = (string) ($m['signed_uploaded_at'] ?? $m['signed_file_uploaded_at']);
+            }
+        }
+    } catch (\Throwable $e) {}
+}
+
+// Primary source: tenants.signed_nda_path (mirrors tenants.notarized_contract_path)
+if (!empty($lease['signed_nda_path'])) {
+    $ndaPayload['signed_nda_url'] = \Api\Support\AppConfig::publicUrl((string) $lease['signed_nda_path']);
+    $ndaPayload['lessor_agreed']  = true;
+}
+
 json_ok([
     'has_lease' => true,
     'contract'  => [
         'tenant_id'          => (int) $lease['id'],
         'tenant_name'        => $lessee['full_name'],
+        'business_name'      => $lease['business_name'] ?? '',
+        'unit_label'         => $lease['unit_label'] ?? '',
         'lessor_name'        => $lease['lessor_name'],
         'property_name'      => $lease['property_name'],
         'property_address'   => $lease['property_address'],
         'property_type'      => $lease['property_type'],
+        'nda'                => $ndaPayload,
         'rent'               => $c['monthly_rent'],
         'term_months'        => $c['term_months'],
         'since'              => $lease['created_at'],
@@ -113,5 +164,7 @@ json_ok([
         'notarized_contract_url' => !empty($lease['notarized_contract_path'])
             ? \Api\Support\AppConfig::publicUrl((string) $lease['notarized_contract_path'])
             : null,
+        'has_signed_nda'     => !empty($ndaPayload['signed_nda_url']),
+        'signed_nda_url'     => $ndaPayload['signed_nda_url'],
     ],
 ]);

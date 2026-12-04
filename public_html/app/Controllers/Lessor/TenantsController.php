@@ -6,6 +6,7 @@ use App\Core\Csrf;
 use App\Models\TenantModel;
 use App\Services\LeaseChecklist;
 use App\Services\RentBillingService;
+use App\Services\SrfService;
 use DateTime;
 
 /**
@@ -19,7 +20,35 @@ final class TenantsController extends Controller
         $LEASE_CHECKLIST_ITEMS = LeaseChecklist::items();
         $lessorId = (int) $user['id'];
         $error = '';
+        $srfNotice = match ($_GET['msg'] ?? '') {
+            'srf_approved' => 'Security Request Form approved. The tenant has been notified.',
+            'srf_declined' => 'Security Request Form declined. The tenant has been notified.',
+            'srf_uploaded' => 'Signed SRF Copy uploaded. The tenant can now view and download it in the app.',
+            default => '',
+        };
         $tenantsModel = new TenantModel($this->pdo);
+
+        // Security Request Form (SRF) actions
+        if ($this->isPost() && in_array((string) ($_POST['action'] ?? ''), ['approve_srf', 'decline_srf', 'upload_signed_srf'], true)) {
+            Csrf::check();
+            $srfAction = (string) $_POST['action'];
+            $srfId = (int) ($_POST['srf_id'] ?? 0);
+            if ($srfAction === 'approve_srf' || $srfAction === 'decline_srf') {
+                $decision = $srfAction === 'approve_srf' ? 'approved' : 'declined';
+                $remarks = (string) ($_POST['lessor_remarks'] ?? '');
+                $res = SrfService::review($this->pdo, $srfId, $lessorId, $decision, $remarks);
+                if ($res['ok']) {
+                    $this->redirect('/dashboard.php?page=tenants&msg=' . ($decision === 'approved' ? 'srf_approved' : 'srf_declined') . '#srf-section');
+                }
+                $error = $res['error'];
+            } elseif ($srfAction === 'upload_signed_srf') {
+                $res = SrfService::uploadSignedCopy($this->pdo, $srfId, $lessorId, $_FILES['signed_srf_file'] ?? []);
+                if ($res['ok']) {
+                    $this->redirect('/dashboard.php?page=tenants&msg=srf_uploaded#srf-section');
+                }
+                $error = $res['error'];
+            }
+        }
 
         // End lease / eviction (Post-Redirect-Get)
         if ($this->isPost() && ($_POST['action'] ?? '') === 'evict') {
@@ -231,6 +260,14 @@ final class TenantsController extends Controller
                     if (empty($list)) $list = $parseDocList($uRow[$col] ?? null);
                     $viewingTenantDocs[$col] = $list;
                 }
+            }
+        }
+
+        $srfRequests = SrfService::listForLessor($this->pdo, $lessorId);
+        $pendingSrfCount = 0;
+        foreach ($srfRequests as $sr) {
+            if (strtolower((string) ($sr['status'] ?? '')) === 'pending') {
+                $pendingSrfCount++;
             }
         }
 

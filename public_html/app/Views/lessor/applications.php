@@ -455,6 +455,25 @@
           </div>
         <?php endforeach; ?>
       </div>
+      <?php
+      $reviewNeg = !empty($reviewing['checklist_negotiation'])
+          ? (is_string($reviewing['checklist_negotiation']) ? json_decode($reviewing['checklist_negotiation'], true) : $reviewing['checklist_negotiation'])
+          : [];
+      $reviewNda = (is_array($reviewNeg) && isset($reviewNeg['_nda']) && is_array($reviewNeg['_nda'])) ? $reviewNeg['_nda'] : null;
+      ?>
+      <div style="margin-top:10px; padding:9px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+        <span style="font-size:12px; font-weight:600; color:var(--ink-800);">
+          Mutual Non-Disclosure Agreement (NDA)
+          <?php if (!empty($reviewNda['lessee_address'])): ?>
+            <span style="display:block; font-size:11px; font-weight:400; color:var(--ink-500);">Address: <?= htmlspecialchars((string) $reviewNda['lessee_address']) ?></span>
+          <?php endif; ?>
+        </span>
+        <?php if (!empty($reviewNda['agreed'])): ?>
+          <span class="badge" style="background:var(--success-soft); color:var(--success); font-weight:700;">Agreed by Applicant</span>
+        <?php else: ?>
+          <span style="font-size:11px; color:var(--ink-400); font-style:italic;">Not yet recorded</span>
+        <?php endif; ?>
+      </div>
     </div>
 
     <?php if (!empty($conversation)): ?>
@@ -495,22 +514,29 @@
       </form>
     </div>
 
-    <div style="display:flex; gap:12px;">
-      <form method="POST" action="/dashboard.php?page=applications" style="flex:1;">
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <form method="POST" action="/dashboard.php?page=applications" style="width:100%;">
         <input type="hidden" name="csrf_token" value="<?= csrf_token() ?>">
         <input type="hidden" name="application_id" value="<?= $reviewing['id'] ?>">
         <input type="hidden" name="action" value="approve">
-        <button class="btn" style="width:100%; background:var(--success); color:#fff; padding:8px 14px;" type="submit">
-          Approve
-        </button>
+        <label style="display:flex; align-items:flex-start; gap:8px; font-size:11.5px; color:var(--ink-700); background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:9px 11px; margin-bottom:10px; cursor:pointer; line-height:1.4;">
+          <input type="checkbox" name="lessor_nda_agreed" value="1" required style="margin-top:2px;">
+          <span>I agree to the <strong>Mutual Non-Disclosure Agreement (NDA)</strong> and <strong>RA 10173 (Data Privacy Act)</strong> obligations to protect this applicant's submitted documents and commercial proposal.</span>
+        </label>
+        <div style="display:flex; gap:12px;">
+          <button class="btn" style="flex:1; background:var(--success); color:#fff; padding:8px 14px;" type="submit">
+            Approve &amp; Sign NDA
+          </button>
+          <button class="btn" style="flex:1; background:var(--error); color:#fff; padding:8px 14px;" type="button"
+                  onclick="document.getElementById('reject-app-form-<?= (int) $reviewing['id'] ?>').submit();">
+            Reject
+          </button>
+        </div>
       </form>
-      <form method="POST" action="/dashboard.php?page=applications" style="flex:1;">
+      <form id="reject-app-form-<?= (int) $reviewing['id'] ?>" method="POST" action="/dashboard.php?page=applications" style="display:none;">
         <input type="hidden" name="csrf_token" value="<?= csrf_token() ?>">
         <input type="hidden" name="application_id" value="<?= $reviewing['id'] ?>">
         <input type="hidden" name="action" value="reject">
-        <button class="btn" style="width:100%; background:var(--error); color:#fff; padding:8px 14px;" type="submit">
-          Reject
-        </button>
       </form>
     </div>
   </div>

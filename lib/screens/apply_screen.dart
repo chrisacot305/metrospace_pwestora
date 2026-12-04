@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../theme.dart';
 import '../services/api_service.dart';
 import 'lease_contract_screen.dart';
+import 'nda_screen.dart';
 
 class _UploadedDoc {
   final Uint8List bytes;
@@ -43,7 +44,51 @@ class _ApplyScreenState extends State<ApplyScreen> {
   final _customRentCtrl = TextEditingController();
   
   // Step State
-  int _currentStep = 0; // 0: Commercial Proposal, 1: Verification Documents, 2: Interactive Contract Negotiation Checklist
+  int _currentStep = 0; // 0: Proposal, 1: Documents, 2: Checklist, 3: Mutual NDA
+
+  // Step 4: Mutual NDA State
+  static const List<String> _kBacolodBarangays = [
+    'Alangilan', 'Alijis', 'Banago', 'Bata', 'Cabug', 'Estefania', 'Felisa',
+    'Granada', 'Handumanan', 'Mandalagan', 'Mansilingan', 'Montevista',
+    'Pahanocoy', 'Punta Taytay', 'Singcang-Airport', 'Sum-ag', 'Taculing',
+    'Tangub', 'Villamonte', 'Vista Alegre',
+    'Barangay 1', 'Barangay 2', 'Barangay 3', 'Barangay 4', 'Barangay 5',
+    'Barangay 6', 'Barangay 7', 'Barangay 8', 'Barangay 9', 'Barangay 10',
+    'Barangay 11', 'Barangay 12', 'Barangay 13', 'Barangay 14', 'Barangay 15',
+    'Barangay 16', 'Barangay 17', 'Barangay 18', 'Barangay 19', 'Barangay 20',
+    'Barangay 21', 'Barangay 22', 'Barangay 23', 'Barangay 24', 'Barangay 25',
+    'Barangay 26', 'Barangay 27', 'Barangay 28', 'Barangay 29', 'Barangay 30',
+    'Barangay 31', 'Barangay 32', 'Barangay 33', 'Barangay 34', 'Barangay 35',
+    'Barangay 36', 'Barangay 37', 'Barangay 38', 'Barangay 39', 'Barangay 40',
+    'Barangay 41',
+  ];
+
+  String _applicantFullName = '';
+  final _ndaBarangayCtrl = TextEditingController();
+  final _ndaAddressCtrl = TextEditingController();
+  final _ndaPlaceCtrl = TextEditingController(text: 'Bacolod City, Negros Occidental');
+  final _ndaTermCtrl = TextEditingController(text: 'three (3) years');
+  bool _ndaAgreed = false;
+
+  String get _formattedLesseeAddress {
+    final street = _ndaAddressCtrl.text.trim();
+    final brgy = _ndaBarangayCtrl.text.trim();
+    if (street.isEmpty && brgy.isEmpty) return '';
+    if (brgy.isEmpty) return street;
+
+    final isBacolodBrgy = _kBacolodBarangays.any(
+      (b) => b.toLowerCase() == brgy.toLowerCase(),
+    );
+    if (isBacolodBrgy) {
+      final brgyLabel = brgy.toLowerCase().startsWith('barangay ')
+          ? brgy
+          : 'Brgy. $brgy';
+      return street.isNotEmpty
+          ? '$street, $brgyLabel, Bacolod City, Negros Occidental'
+          : '$brgyLabel, Bacolod City, Negros Occidental';
+    }
+    return street.isNotEmpty ? '$street, $brgy' : brgy;
+  }
 
   // Step 1: Proposal State
   String _selectedCategory = 'Food & Beverage';
@@ -378,6 +423,11 @@ class _ApplyScreenState extends State<ApplyScreen> {
     }
 
     _loadDraft();
+    ApiService.getUserName().then((name) {
+      if (mounted && name != null && name.trim().isNotEmpty) {
+        setState(() => _applicantFullName = name.trim());
+      }
+    });
   }
 
   Future<void> _saveDraft() async {
@@ -417,6 +467,11 @@ class _ApplyScreenState extends State<ApplyScreen> {
         'target_move_in': _targetMoveInDate?.toIso8601String(),
         'docs': docMap,
         'checklist': checklistMap,
+        'nda_barangay': _ndaBarangayCtrl.text.trim(),
+        'nda_address': _ndaAddressCtrl.text.trim(),
+        'nda_place': _ndaPlaceCtrl.text.trim(),
+        'nda_term': _ndaTermCtrl.text.trim(),
+        'nda_agreed': _ndaAgreed,
         'saved_at': DateTime.now().toIso8601String(),
       };
 
@@ -496,6 +551,22 @@ class _ApplyScreenState extends State<ApplyScreen> {
         if (parsedDate != null) _targetMoveInDate = parsedDate;
       }
 
+      if (draft['nda_barangay'] != null) {
+        _ndaBarangayCtrl.text = draft['nda_barangay'].toString();
+      }
+      if (draft['nda_address'] != null) {
+        _ndaAddressCtrl.text = draft['nda_address'].toString();
+      }
+      if (draft['nda_place'] != null && draft['nda_place'].toString().trim().isNotEmpty) {
+        _ndaPlaceCtrl.text = draft['nda_place'].toString();
+      }
+      if (draft['nda_term'] != null && draft['nda_term'].toString().trim().isNotEmpty) {
+        _ndaTermCtrl.text = draft['nda_term'].toString();
+      }
+      if (draft['nda_agreed'] is bool) {
+        _ndaAgreed = draft['nda_agreed'] as bool;
+      }
+
       final checklistMap = draft['checklist'] as Map<String, dynamic>?;
       if (checklistMap != null) {
         _savedDraftChecklist = checklistMap;
@@ -546,6 +617,10 @@ class _ApplyScreenState extends State<ApplyScreen> {
     _businessCtrl.dispose();
     _customRentCtrl.dispose();
     _rentRebuttalCtrl.dispose();
+    _ndaBarangayCtrl.dispose();
+    _ndaAddressCtrl.dispose();
+    _ndaPlaceCtrl.dispose();
+    _ndaTermCtrl.dispose();
     for (final c in _checklistClauses) {
       (c['controller'] as TextEditingController).dispose();
     }
@@ -628,6 +703,23 @@ class _ApplyScreenState extends State<ApplyScreen> {
     setState(() {
       _error = null;
       _currentStep = 2;
+    });
+  }
+
+  void _proceedToNda() {
+    if (!_rentAgreed) {
+      final parsed = double.tryParse(_customRentCtrl.text.trim());
+      if (parsed == null || parsed <= 0) {
+        setState(() => _error = 'Please enter a valid proposed monthly rent amount.');
+        return;
+      }
+      _effectiveRent = parsed;
+    }
+    _saveDraft();
+    HapticFeedback.lightImpact();
+    setState(() {
+      _error = null;
+      _currentStep = 3;
     });
   }
 
@@ -1225,6 +1317,12 @@ class _ApplyScreenState extends State<ApplyScreen> {
                               '$agreedCount Agreed • $counterCount Countered',
                               isDark: isDark,
                             ),
+                            const Divider(height: 16),
+                            _buildConfirmationRow(
+                              'Mutual NDA',
+                              'Agreed & Signed',
+                              isDark: isDark,
+                            ),
                           ],
                         ),
                       ),
@@ -1367,6 +1465,15 @@ class _ApplyScreenState extends State<ApplyScreen> {
       _effectiveRent = parsed;
     }
 
+    if (_ndaBarangayCtrl.text.trim().isEmpty || _ndaAddressCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Please enter your barangay and street/subdivision for the Mutual NDA.');
+      return;
+    }
+    if (!_ndaAgreed) {
+      setState(() => _error = 'Please read and agree to the Mutual Non-Disclosure Agreement (NDA) before submitting.');
+      return;
+    }
+
     final confirmed = await _showProposalConfirmationSheet();
     if (confirmed != true) return;
 
@@ -1424,6 +1531,21 @@ class _ApplyScreenState extends State<ApplyScreen> {
             .first,
       };
 
+      // Append Mutual NDA details matching public_html/nda.php
+      negotiationPayload['_nda'] = {
+        'agreed': true,
+        'agreed_at': DateTime.now().toIso8601String(),
+        'lessee_address': _formattedLesseeAddress,
+        'place_of_signing': _ndaPlaceCtrl.text.trim().isNotEmpty
+            ? _ndaPlaceCtrl.text.trim()
+            : 'Bacolod City, Negros Occidental',
+        'post_lease_term': _ndaTermCtrl.text.trim().isNotEmpty
+            ? _ndaTermCtrl.text.trim()
+            : 'three (3) years',
+        'lessor_agreed': false,
+        'lessor_agreed_at': null,
+      };
+
       final Map<String, List<Map<String, dynamic>>> docPayload = {};
       for (final entry in _uploadedDocs.entries) {
         if (entry.value.isEmpty) continue;
@@ -1469,6 +1591,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
     String appBarTitle = 'Commercial Proposal';
     if (_currentStep == 1) appBarTitle = 'Verification Documents';
     if (_currentStep == 2) appBarTitle = 'Negotiate Contract Terms';
+    if (_currentStep == 3) appBarTitle = 'Non-Disclosure Agreement';
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.midnightNavy : AppColors.bg,
@@ -1484,7 +1607,9 @@ class _ApplyScreenState extends State<ApplyScreen> {
         elevation: 0,
         leading: AppBackButton(
           onPressed: () {
-            if (_currentStep == 2) {
+            if (_currentStep == 3) {
+              setState(() => _currentStep = 2);
+            } else if (_currentStep == 2) {
               setState(() => _currentStep = 1);
             } else if (_currentStep == 1) {
               setState(() => _currentStep = 0);
@@ -1501,7 +1626,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Step Timeline Header (1 ─── 2 ─── 3)
+              // Step Timeline Header (1 ─── 2 ─── 3 ─── 4)
               _buildTimelineStepper(isDark),
               const SizedBox(height: 20),
 
@@ -1509,8 +1634,10 @@ class _ApplyScreenState extends State<ApplyScreen> {
                 _buildStepOneForm(isDark)
               else if (_currentStep == 1)
                 _buildStepTwoDocuments(isDark)
+              else if (_currentStep == 2)
+                _buildStepThreeChecklist(isDark)
               else
-                _buildStepThreeChecklist(isDark),
+                _buildStepFourNda(isDark),
             ],
           ),
         ),
@@ -1518,12 +1645,13 @@ class _ApplyScreenState extends State<ApplyScreen> {
     );
   }
 
-  // Connected Timeline Stepper (1 ─── 2 ─── 3)
+  // Connected Timeline Stepper (1 ─── 2 ─── 3 ─── 4)
   Widget _buildTimelineStepper(bool isDark) {
     final steps = [
       {'num': 1, 'label': 'Proposal'},
       {'num': 2, 'label': 'Documents'},
       {'num': 3, 'label': 'Checklist'},
+      {'num': 4, 'label': 'NDA'},
     ];
 
     return Container(
@@ -3493,6 +3621,392 @@ class _ApplyScreenState extends State<ApplyScreen> {
         SizedBox(
           width: double.infinity,
           child: ElevatedButton(
+            onPressed: _proceedToNda,
+            style: ElevatedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              backgroundColor: isDark ? AppColors.electricBlue : AppColors.primary,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text('Continue to Mutual NDA', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                SizedBox(width: 8),
+                Icon(Icons.arrow_forward_rounded, size: 18),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
+  Widget _buildStepFourNda(bool isDark) {
+    final now = DateTime.now();
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final todayStr = '${months[now.month - 1]} ${now.day}, ${now.year}';
+    final displayLessee = _applicantFullName.isNotEmpty ? _applicantFullName : 'Applicant';
+    final displayBusiness = _businessCtrl.text.trim();
+    final clauses = buildMutualNdaClauses(
+      propertyName: widget.propertyName,
+      postLeaseTerm: _ndaTermCtrl.text.trim().isNotEmpty
+          ? _ndaTermCtrl.text.trim()
+          : 'three (3) years',
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Info Card
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.navyCard : AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: isDark ? AppColors.navyBorder : AppColors.border),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF1E3A8A).withValues(alpha: 0.4) : AppColors.accentSoft,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.verified_user_outlined, size: 20, color: AppColors.electricBlue),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Mutual Non-Disclosure Agreement',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: isDark ? Colors.white : AppColors.ink900,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Protects both your uploaded documents (under RA 10173) and the lessor\'s negotiated commercial terms. Both parties are mutually bound upon approval.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? AppColors.ink400 : AppColors.ink500,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        if (_error != null) ...[
+          _buildErrorBox(_error!),
+          const SizedBox(height: 16),
+        ],
+
+        // Party Details Card (matching public_html/nda.php)
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.navyCard : AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: isDark ? AppColors.navyBorder : AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'NDA Party Details',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: isDark ? Colors.white : AppColors.ink900,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.navySurface : AppColors.bg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: isDark ? AppColors.navyBorder : AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Date: $todayStr',
+                      style: TextStyle(fontSize: 11.5, color: isDark ? AppColors.ink300 : AppColors.ink700, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Lessee (Party 2): $displayLessee${displayBusiness.isNotEmpty ? ' / $displayBusiness' : ''}',
+                      style: TextStyle(fontSize: 12, color: isDark ? Colors.white : AppColors.ink900, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Property: ${widget.propertyName}',
+                      style: TextStyle(fontSize: 11.5, color: isDark ? AppColors.ink300 : AppColors.ink500),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              Row(
+                children: [
+                  Text(
+                    'Barangay (Bacolod City)',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: isDark ? Colors.white : AppColors.ink900),
+                  ),
+                  const Text(' *', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w900)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Autocomplete<String>(
+                initialValue: TextEditingValue(text: _ndaBarangayCtrl.text),
+                optionsBuilder: (textEditingValue) {
+                  final q = textEditingValue.text.trim().toLowerCase();
+                  if (q.isEmpty) return _kBacolodBarangays;
+                  return _kBacolodBarangays.where((b) => b.toLowerCase().contains(q));
+                },
+                onSelected: (selected) {
+                  _ndaBarangayCtrl.text = selected;
+                  setState(() {});
+                  _saveDraft();
+                },
+                fieldViewBuilder: (ctx, textCtrl, focusNode, onFieldSubmitted) {
+                  if (textCtrl.text != _ndaBarangayCtrl.text && !focusNode.hasFocus) {
+                    textCtrl.text = _ndaBarangayCtrl.text;
+                  }
+                  return TextFormField(
+                    controller: textCtrl,
+                    focusNode: focusNode,
+                    textCapitalization: TextCapitalization.words,
+                    style: TextStyle(fontSize: 13, color: isDark ? Colors.white : AppColors.ink900),
+                    onChanged: (val) {
+                      _ndaBarangayCtrl.text = val;
+                      _saveDraft();
+                    },
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Select or type barangay (e.g. Mandalagan, Villamonte)',
+                      hintStyle: TextStyle(fontSize: 12, color: isDark ? AppColors.ink400 : AppColors.ink500),
+                      suffixIcon: Icon(
+                        Icons.arrow_drop_down_rounded,
+                        color: isDark ? AppColors.ink400 : AppColors.ink500,
+                      ),
+                      filled: isDark,
+                      fillColor: isDark ? AppColors.navySurface : null,
+                    ),
+                  );
+                },
+                optionsViewBuilder: (ctx, onSelected, options) {
+                  return Align(
+                    alignment: Alignment.topLeft,
+                    child: Material(
+                      elevation: 4,
+                      borderRadius: BorderRadius.circular(12),
+                      color: isDark ? AppColors.navyCard : Colors.white,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 200, maxWidth: 320),
+                        child: ListView.builder(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          shrinkWrap: true,
+                          itemCount: options.length,
+                          itemBuilder: (_, idx) {
+                            final opt = options.elementAt(idx);
+                            return ListTile(
+                              dense: true,
+                              title: Text(
+                                opt,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: isDark ? Colors.white : AppColors.ink900,
+                                ),
+                              ),
+                              onTap: () => onSelected(opt),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+
+              Row(
+                children: [
+                  Text(
+                    'Street / Subdivision',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: isDark ? Colors.white : AppColors.ink900),
+                  ),
+                  const Text(' *', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.w900)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              TextFormField(
+                controller: _ndaAddressCtrl,
+                textCapitalization: TextCapitalization.words,
+                style: TextStyle(fontSize: 13, color: isDark ? Colors.white : AppColors.ink900),
+                onChanged: (_) => _saveDraft(),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'e.g. Lacson St., Capitolville Subd.',
+                  hintStyle: TextStyle(fontSize: 12, color: isDark ? AppColors.ink400 : AppColors.ink500),
+                  filled: isDark,
+                  fillColor: isDark ? AppColors.navySurface : null,
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              Text(
+                'Place of Signing',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: isDark ? Colors.white : AppColors.ink900),
+              ),
+              const SizedBox(height: 6),
+              TextFormField(
+                controller: _ndaPlaceCtrl,
+                textCapitalization: TextCapitalization.words,
+                style: TextStyle(fontSize: 13, color: isDark ? Colors.white : AppColors.ink900),
+                onChanged: (_) => _saveDraft(),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'Bacolod City, Negros Occidental',
+                  hintStyle: TextStyle(fontSize: 12, color: isDark ? AppColors.ink400 : AppColors.ink500),
+                  filled: isDark,
+                  fillColor: isDark ? AppColors.navySurface : null,
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              Text(
+                'Post-Lease Confidentiality Term (Clause 8)',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: isDark ? Colors.white : AppColors.ink900),
+              ),
+              const SizedBox(height: 6),
+              TextFormField(
+                controller: _ndaTermCtrl,
+                style: TextStyle(fontSize: 13, color: isDark ? Colors.white : AppColors.ink900),
+                onChanged: (_) {
+                  setState(() {});
+                  _saveDraft();
+                },
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'e.g. three (3) years',
+                  hintStyle: TextStyle(fontSize: 12, color: isDark ? AppColors.ink400 : AppColors.ink500),
+                  filled: isDark,
+                  fillColor: isDark ? AppColors.navySurface : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Scrollable 12-Clause Mutual NDA Preview
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.navyCard : AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: isDark ? AppColors.navyBorder : AppColors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Mutual NDA Agreement Terms (12 Clauses)',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: isDark ? Colors.white : AppColors.ink900,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                height: 240,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.navySurface : AppColors.bg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: isDark ? AppColors.navyBorder : AppColors.border),
+                ),
+                child: Scrollbar(
+                  thumbVisibility: true,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (int i = 0; i < clauses.length; i++) ...[
+                          Text(
+                            clauses[i]['title']!,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? Colors.white : AppColors.ink900,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            clauses[i]['body']!,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isDark ? AppColors.ink300 : AppColors.ink700,
+                              height: 1.4,
+                            ),
+                          ),
+                          if (i < clauses.length - 1) const SizedBox(height: 10),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              CheckboxListTile(
+                value: _ndaAgreed,
+                onChanged: (val) {
+                  setState(() {
+                    _ndaAgreed = val == true;
+                    if (_ndaAgreed) _error = null;
+                  });
+                  _saveDraft();
+                },
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                dense: true,
+                title: Text(
+                  'I have read and agree to this Mutual Non-Disclosure Agreement (NDA).',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.white : AppColors.ink900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton(
             onPressed: _loading ? null : _submit,
             style: ElevatedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 16),
@@ -3510,7 +4024,7 @@ class _ApplyScreenState extends State<ApplyScreen> {
                     children: [
                       Icon(Icons.send_rounded, size: 18),
                       SizedBox(width: 8),
-                      Text('Submit Application & Checklist', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                      Text('Submit Application & NDA', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                     ],
                   ),
           ),

@@ -25,6 +25,13 @@ $money = static fn($v) => number_format((float) $v, 2, '.', '');
   .kv span:first-child { color:var(--ink-500); }
   .side-title { margin:0 0 10px; font-size:12.5px; font-weight:700; color:var(--ink-900); }
   .msg { padding:8px 10px; border-radius:6px; font-size:12px; margin-bottom:6px; }
+  .doc-file-picker { display:flex; align-items:center; gap:10px; padding:8px 12px; border:1.5px dashed var(--border); border-radius:10px; background:var(--bg); cursor:pointer; transition:border-color .15s, background .15s; }
+  .doc-file-picker:hover { border-color:var(--primary); background:rgba(37,99,235,.04); }
+  .doc-file-icon { width:34px; height:34px; border-radius:8px; background:rgba(37,99,235,.10); color:var(--primary); display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .doc-file-meta { min-width:0; flex:1; }
+  .doc-file-name { font-size:12.5px; font-weight:600; color:var(--ink-900); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
+  .doc-file-hint { font-size:11px; color:var(--ink-500); display:block; }
+  .doc-upload-btn { display:inline-flex; align-items:center; gap:7px; padding:10px 16px; border-radius:10px; font-size:12.5px; font-weight:700; white-space:nowrap; }
 </style>
 
 <div class="cm-head">
@@ -42,6 +49,8 @@ $money = static fn($v) => number_format((float) $v, 2, '.', '');
     <a href="/lease_contract.php?tenant_id=<?= $tenantId ?>" target="_blank" class="btn" style="width:auto; background:var(--bg); border:1px solid var(--border); color:var(--ink-900);">
       <?= $contract ? ($isDraft ? 'Preview' : 'View / Print') : 'View current contract' ?>
     </a>
+    <a href="/srf.php?tenant_id=<?= (int)$tenantId ?>" target="_blank" class="btn" style="width:auto; background:var(--bg); border:1px solid var(--border); color:var(--ink-900);">SRF</a>
+    <a href="/nda.php?tenant_id=<?= (int)$tenantId ?>" target="_blank" class="btn" style="width:auto; background:var(--bg); border:1px solid var(--border); color:var(--ink-900);">NDA</a>
     <a href="<?= htmlspecialchars($closeUrl) ?>" class="cm-close" title="Close (Esc)" aria-label="Close">&times;</a>
   </div>
 </div>
@@ -78,23 +87,176 @@ $money = static fn($v) => number_format((float) $v, 2, '.', '');
       </div>
     <?php endif; ?>
   </div>
-  <form method="POST" action="<?= htmlspecialchars($base) ?>" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
+  <form method="POST" action="<?= htmlspecialchars($base) ?>" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
     <?= csrf_field() ?>
     <input type="hidden" name="action" value="update_notarized">
-    <div style="min-width:220px; flex:1.5;">
-      <label style="display:block; font-size:11.5px; color:var(--ink-500); margin-bottom:4px;">
-        <?= $hasNotarizedFile
-            ? 'Upload a new file (PDF / JPG / PNG) to automatically replace the current notarized contract:'
-            : 'Upload the signed notarized contract (PDF / JPG / PNG) to automatically mark this lease Official / Notarized:' ?>
+    <div style="min-width:240px; flex:1.5;">
+      <label class="doc-file-picker">
+        <span class="doc-file-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </span>
+        <span class="doc-file-meta">
+          <span class="doc-file-name" id="notarized-file-label"><?= $hasNotarizedFile ? 'Choose new notarized file to replace...' : 'Choose notarized contract file...' ?></span>
+          <span class="doc-file-hint">PDF, JPG, or PNG · Automatically marks lease Official / Notarized</span>
+        </span>
+        <input type="file" name="notarized_file" accept=".pdf,.jpg,.jpeg,.png" required style="position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;"
+               onchange="document.getElementById('notarized-file-label').textContent = (this.files && this.files[0]) ? this.files[0].name : 'Choose notarized contract file...';">
       </label>
-      <input type="file" name="notarized_file" accept=".pdf,.jpg,.jpeg,.png" required style="width:100%; font-size:12.5px;">
     </div>
     <div>
-      <button class="btn btn-primary" type="submit" style="padding:9px 16px;">
+      <button class="btn btn-primary doc-upload-btn" type="submit">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         <?= $hasNotarizedFile ? 'Replace Notarized Contract' : 'Upload Notarized Contract' ?>
       </button>
     </div>
   </form>
+</div>
+
+<?php
+$ndaLesseeAgreed = !empty($ndaMeta['agreed']);
+$ndaLessorAgreed = !empty($ndaMeta['lessor_agreed']) || !empty($lease['signed_nda_path']);
+$signedNdaPath   = trim((string) ($lease['signed_nda_path'] ?? $ndaMeta['signed_file_path'] ?? ''));
+$hasSignedNda    = $signedNdaPath !== '';
+?>
+<div class="card" style="margin-bottom:16px; padding:14px 16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:12.5px; color:var(--ink-800);">
+      <strong style="color:var(--ink-900);">Mutual NDA:</strong>
+      <?php if ($hasSignedNda): ?>
+        <span class="badge" style="background:var(--success-soft); color:var(--success); font-weight:700;">Signed NDA Copy on File</span>
+      <?php else: ?>
+        <span class="badge" style="background:var(--warning-soft); color:#9a6412; font-weight:700;">Digital NDA Copy</span>
+      <?php endif; ?>
+      <?php if ($ndaLessorAgreed): ?>
+        <span class="badge" style="background:var(--success-soft); color:var(--success); font-weight:600;">Lessor Agreed</span>
+      <?php endif; ?>
+      <?php if ($ndaLesseeAgreed): ?>
+        <span class="badge" style="background:var(--success-soft); color:var(--success); font-weight:600;">Lessee Agreed</span>
+      <?php endif; ?>
+    </div>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <a href="/nda.php?tenant_id=<?= (int) $tenantId ?>" target="_blank" style="font-size:12px; color:var(--primary); font-weight:700; text-decoration:none;">
+        Print NDA Template ↗
+      </a>
+      <?php if ($hasSignedNda): ?>
+        <a href="/<?= htmlspecialchars(ltrim($signedNdaPath, '/')) ?>" target="_blank" style="font-size:12px; color:var(--success); font-weight:700; text-decoration:none;">
+          View Signed NDA ↗
+        </a>
+      <?php elseif (!$ndaLessorAgreed): ?>
+        <form method="POST" action="<?= htmlspecialchars($base) ?>" style="margin:0;">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="sign_nda_lessor">
+          <button type="submit" class="btn btn-primary" style="width:auto; padding:5px 10px; font-size:11.5px;">
+            Agree to Mutual NDA (Lessor)
+          </button>
+        </form>
+      <?php endif; ?>
+    </div>
+  </div>
+  <form method="POST" action="<?= htmlspecialchars($base) ?>" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
+    <?= csrf_field() ?>
+    <input type="hidden" name="action" value="upload_signed_nda">
+    <div style="min-width:240px; flex:1.5;">
+      <label class="doc-file-picker">
+        <span class="doc-file-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        </span>
+        <span class="doc-file-meta">
+          <span class="doc-file-name" id="signed-nda-file-label"><?= $hasSignedNda ? 'Choose new signed NDA file to replace...' : 'Choose signed NDA copy...' ?></span>
+          <span class="doc-file-hint">PDF, JPG, or PNG · Updates status to Signed NDA Copy on File</span>
+        </span>
+        <input type="file" name="signed_nda_file" accept=".pdf,.jpg,.jpeg,.png" required style="position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;"
+               onchange="document.getElementById('signed-nda-file-label').textContent = (this.files && this.files[0]) ? this.files[0].name : 'Choose signed NDA copy...';">
+      </label>
+    </div>
+    <div>
+      <button class="btn btn-primary doc-upload-btn" type="submit">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <?= $hasSignedNda ? 'Replace Signed NDA Copy' : 'Upload Signed NDA Copy' ?>
+      </button>
+    </div>
+  </form>
+</div>
+
+<!-- ======================= SECURITY REQUEST FORMS (SRF) ======================= -->
+<div class="card" style="margin-bottom:16px; padding:14px 16px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;<?= !empty($tenantSrfs) ? ' margin-bottom:10px;' : '' ?>">
+    <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:12.5px; color:var(--ink-800);">
+      <strong style="color:var(--ink-900);">Security Request Forms (SRF):</strong>
+      <?php $tenantPendingSrfs = count(array_filter($tenantSrfs ?? [], static fn($r) => strtolower((string) ($r['status'] ?? '')) === 'pending')); ?>
+      <?php if (empty($tenantSrfs)): ?>
+        <span style="color:var(--ink-500);">No requests submitted yet</span>
+      <?php else: ?>
+        <span class="badge" style="background:var(--bg); color:var(--ink-800); font-weight:600;"><?= count($tenantSrfs) ?> Total</span>
+        <?php if ($tenantPendingSrfs > 0): ?>
+          <span class="badge" style="background:var(--warning-soft); color:#9a6412; font-weight:700;"><?= $tenantPendingSrfs ?> Pending</span>
+        <?php endif; ?>
+      <?php endif; ?>
+    </div>
+    <a href="/srf.php?tenant_id=<?= (int) $tenantId ?>&amp;blank=1" target="_blank" style="font-size:12px; color:var(--primary); font-weight:700; text-decoration:none;">
+      Print Blank SRF ↗
+    </a>
+  </div>
+  <?php if (!empty($tenantSrfs)): ?>
+    <div style="display:flex; flex-direction:column; gap:8px;">
+      <?php foreach (array_slice($tenantSrfs, 0, 5) as $sr):
+        $srId = (int) $sr['id'];
+        $srRef = 'SRF-' . str_pad((string) $srId, 4, '0', STR_PAD_LEFT);
+        $srStatus = strtolower((string) ($sr['status'] ?? 'pending'));
+        $srSigned = trim((string) ($sr['signed_srf_path'] ?? ''));
+        $srBadgeStyle = $srStatus === 'approved'
+            ? 'background:var(--success-soft); color:var(--success);'
+            : ($srStatus === 'declined'
+                ? 'background:#fee2e2; color:#b91c1c;'
+                : 'background:var(--warning-soft); color:#9a6412;');
+        $srBadgeLabel = $srStatus === 'approved' ? 'Approved' : ($srStatus === 'declined' ? 'Declined' : 'Pending');
+      ?>
+        <div style="padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--bg);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div style="font-size:12.5px; color:var(--ink-900);">
+              <strong><?= htmlspecialchars($srRef) ?></strong> · <?= htmlspecialchars((string) $sr['request_type']) ?>
+              <span style="color:var(--ink-500);"> (<?= !empty($sr['requested_date']) ? date('M j, Y', strtotime((string) $sr['requested_date'])) : '—' ?><?= !empty($sr['time_duration']) ? ' · ' . htmlspecialchars((string) $sr['time_duration']) : '' ?>)</span>
+              <span class="badge" style="<?= $srBadgeStyle ?> font-weight:700; margin-left:4px;"><?= $srBadgeLabel ?></span>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <a href="/srf.php?tenant_id=<?= (int) $tenantId ?>&amp;srf_id=<?= $srId ?>" target="_blank" style="font-size:12px; color:var(--primary); font-weight:700; text-decoration:none;">Print SRF ↗</a>
+              <?php if ($srSigned !== ''): ?>
+                <a href="/<?= htmlspecialchars(ltrim($srSigned, '/')) ?>" target="_blank" style="font-size:12px; color:var(--success); font-weight:700; text-decoration:none;">View Signed SRF ↗</a>
+              <?php endif; ?>
+            </div>
+          </div>
+          <div style="font-size:12px; color:var(--ink-700); margin-top:4px;"><?= htmlspecialchars((string) $sr['purpose_description']) ?></div>
+          <?php if ($srStatus === 'pending'): ?>
+            <form method="POST" action="<?= htmlspecialchars($base) ?>" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px;">
+              <?= csrf_field() ?>
+              <input type="hidden" name="srf_id" value="<?= $srId ?>">
+              <input type="text" name="lessor_remarks" placeholder="Optional remarks / instructions…"
+                     style="flex:1; min-width:180px; padding:6px 10px; border:1px solid var(--border); border-radius:8px; font:inherit; font-size:12px; background:#fff;">
+              <button type="submit" name="action" value="approve_srf" class="btn btn-primary" style="width:auto; padding:5px 12px; font-size:11.5px;">Approve</button>
+              <button type="submit" name="action" value="decline_srf" class="btn" style="width:auto; padding:5px 12px; font-size:11.5px; background:#fff5f5; color:var(--error); border:1px solid #fecaca;">Decline</button>
+            </form>
+          <?php elseif ($srStatus === 'approved'): ?>
+            <form method="POST" action="<?= htmlspecialchars($base) ?>" enctype="multipart/form-data" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px;">
+              <?= csrf_field() ?>
+              <input type="hidden" name="action" value="upload_signed_srf">
+              <input type="hidden" name="srf_id" value="<?= $srId ?>">
+              <label style="display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border:1.5px dashed var(--border); border-radius:8px; background:#fff; cursor:pointer; font-size:11.5px; color:var(--ink-800); flex:1; min-width:200px;">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span id="contract-srf-lbl-<?= $srId ?>" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                  <?= $srSigned !== '' ? 'Replace signed/stamped SRF copy…' : 'Optional: upload signed/stamped SRF copy…' ?>
+                </span>
+                <input type="file" name="signed_srf_file" accept=".pdf,.jpg,.jpeg,.png" required style="position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;"
+                       onchange="document.getElementById('contract-srf-lbl-<?= $srId ?>').textContent = (this.files && this.files[0]) ? this.files[0].name : 'Choose signed SRF file…';">
+              </label>
+              <button type="submit" class="btn btn-primary" style="width:auto; padding:5px 12px; font-size:11.5px;">
+                <?= $srSigned !== '' ? 'Replace Signed SRF' : 'Upload Signed SRF' ?>
+              </button>
+            </form>
+          <?php endif; ?>
+        </div>
+      <?php endforeach; ?>
+    </div>
+  <?php endif; ?>
 </div>
 
 <?php if (!$contract): ?>

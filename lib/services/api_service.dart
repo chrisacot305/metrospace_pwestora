@@ -720,6 +720,23 @@ class ApiService {
     return data;
   }
 
+  static Future<Map<String, dynamic>> fetchSecurityRequests({int? tenantId}) async {
+    final query = (tenantId != null && tenantId > 0) ? '?tenant_id=$tenantId' : '';
+    final data = await _getJson('srf_requests.php$query', auth: true);
+    return data;
+  }
+
+  static Future<Map<String, dynamic>> saveSecurityRequest(
+    Map<String, dynamic> payload,
+  ) async {
+    final res = await _postJson(
+      'srf_requests.php',
+      payload,
+      auth: true,
+    );
+    return res;
+  }
+
   static Future<Map<String, dynamic>> acceptContract({
     required int tenantId,
     required int version,

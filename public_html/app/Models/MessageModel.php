@@ -24,6 +24,36 @@ class MessageModel extends Model
         }
     }
 
+    /**
+     * Update an existing progress bubble in-place (matched by body LIKE pattern, or notice_type when $likePattern is null),
+     * or insert a new one if none exists yet. Keeps progress updates in a single chat bubble.
+     */
+    public function upsertNotice(int $threadId, string $sender, string $noticeType, string $body, ?string $likePattern = null): void
+    {
+        if ($likePattern !== null) {
+            $existingId = $this->value(
+                'SELECT id FROM messages WHERE thread_id = ? AND body LIKE ? ORDER BY id DESC LIMIT 1',
+                [$threadId, $likePattern]
+            );
+        } else {
+            $existingId = $this->value(
+                'SELECT id FROM messages WHERE thread_id = ? AND notice_type = ? ORDER BY id DESC LIMIT 1',
+                [$threadId, $noticeType]
+            );
+        }
+        if ($existingId !== false && (int) $existingId > 0) {
+            $this->run(
+                'UPDATE messages SET sender = ?, notice_type = ?, body = ?, sent_at = NOW() WHERE id = ?',
+                [$sender, $noticeType, $body, (int) $existingId]
+            );
+            return;
+        }
+        $this->run(
+            'INSERT INTO messages (thread_id, sender, notice_type, body) VALUES (?, ?, ?, ?)',
+            [$threadId, $sender, $noticeType, $body]
+        );
+    }
+
     public function conversation(int $lessorId, int $tenantId): array
     {
         return $this->all(

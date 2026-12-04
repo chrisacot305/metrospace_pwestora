@@ -9,6 +9,8 @@ import 'violations_screen.dart';
 import 'payment_arrangement_screen.dart';
 import 'personal_info_screen.dart';
 import 'my_documents_screen.dart';
+import 'nda_screen.dart';
+import 'srf_screen.dart';
 import 'messages_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -304,6 +306,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           lease: _leaseData ?? widget.lease,
                           initialTab: 1,
                           titleOverride: 'Lease Agreement',
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                _buildMenuItem(
+                  icon: Icons.verified_user_outlined,
+                  title: 'Non-Disclosure Agreement (NDA)',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => NdaScreen(
+                          lease: _leaseData ?? widget.lease,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                _buildMenuItem(
+                  icon: Icons.security_outlined,
+                  title: 'Security Request Form (SRF)',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => SrfScreen(
+                          lease: _leaseData ?? widget.lease,
                         ),
                       ),
                     );
